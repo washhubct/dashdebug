@@ -33,7 +33,7 @@ interface Cfg {
   oraApertura: number; oraChiusura: number
   soglie: { rosso: { mm: number; ore: number }; arancio: { mm: number; ore: number }; giallo: { mm: number; ore: number; nuvole: number; dopoMm: number } }
   telegram: { chatProposta: string; chatDipendenti: string; inviaDipendenti: boolean }
-  personale: { min: number; max: number; giorniOrganico: number; capacitaPercentile: number; giorniStorico: number; oreTappezzeriaGiorno: number; oreGiornata: number; giorniLavorativiMese: number; fissi: { nome: string; sedeId: string; costoMese: number; dal: string }[] }
+  personale: { min: number; max: number; giorniOrganico: number; capacitaPercentile: number; giorniStorico: number; oreTappezzeriaGiorno: number; oreGiornata: number; giorniLavorativiMese: number; tendenzaGiorni: number; tendenzaStessoGiorno: number; tendenzaFinestra: number; tendenzaMin: number; tendenzaMax: number; fissi: { nome: string; sedeId: string; costoMese: number; dal: string }[] }
 }
 const CFG_DEFAULT: Cfg = {
   sedi: {
@@ -50,7 +50,12 @@ const CFG_DEFAULT: Cfg = {
   // (configurati in config/meteo.personale.fissi, non qui). Turno unico: tutti iniziano insieme.
   // Tetto del consiglio = organico reale: il massimo di persone al lavoro nello stesso giorno negli ultimi giorniOrganico
   // giorni (presenze + fissi). Inutile consigliare 7 persone se in squadra sono 5 (Guido 13/11). `max` resta il limite assoluto.
-  personale: { min: 2, max: 7, giorniOrganico: 30, capacitaPercentile: 0.8, giorniStorico: 365, oreTappezzeriaGiorno: 2.5, oreGiornata: 8, giorniLavorativiMese: 26, fissi: [] },
+  // Tendenza (29/11): lo storico di un anno non vede la stagione né un periodo fiacco (nov 2026: 19 auto nei giorni verdi
+  // contro 29 dell'anno) e consigliava sempre tutto l'organico. Le auto attese si moltiplicano per quanto il periodo sta
+  // rendendo rispetto allo storico: media tra gli ultimi tendenzaGiorni giorni lavorati e gli ultimi tendenzaStessoGiorno
+  // stessi giorni della settimana (il sabato tiene anche quando i feriali calano). Sui 54 giorni 28/09–28/11:
+  // errore medio 8,6 → 5,8 auto, persone-giorno di troppo 63 → 30.
+  personale: { min: 2, max: 7, giorniOrganico: 30, capacitaPercentile: 0.8, giorniStorico: 365, oreTappezzeriaGiorno: 2.5, oreGiornata: 8, giorniLavorativiMese: 26, tendenzaGiorni: 18, tendenzaStessoGiorno: 5, tendenzaFinestra: 60, tendenzaMin: 0.5, tendenzaMax: 1.3, fissi: [] },
 }
 
 async function getCfg(): Promise<Cfg> {
@@ -221,8 +226,42 @@ function rigaFonti(fonti: Partial<Record<FonteId, Sintesi>>, cfg: Cfg, lv: Livel
 
 // ── Quante persone domani? auto attese (storico stesso giorno della settimana × stesso livello meteo, con le
 // prenotazioni già in calendario come minimo) diviso quante auto lava una persona. Impara ogni sera dalla verifica.
-interface Consiglio { personale: number; organico: number | null; fissi: number; attese: number; prenotate: number; capacita: number; base: string; nota: string | null; tappezzerie: number; caricoTappezzeria: number }
+interface Consiglio { personale: number; organico: number | null; fissi: number; attese: number; atteseStorico: number; tendenza: number; prenotate: number; capacita: number; base: string; nota: string | null; tappezzerie: number; caricoTappezzeria: number }
 const pct = (a: number[], p: number) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))] : 0 }
+
+// Auto attese e capacità dalle giornate passate (rows = meteoGiornata della sede già verificate, prima di `data`).
+// Funzione pura: la usa anche il backtest.
+export function stimaAuto(rows: any[], data: string, lv: Livello, cfg: Cfg): { attese: number; atteseStorico: number; tendenza: number; capacita: number; base: string } | null {
+  const P = cfg.personale
+  const conAuto = rows.filter(x => Number(x.auto) > 0)
+  if (conAuto.length < 30) return null   // sede senza storico prenotazioni (Paesi Etnei self-service)
+  const wdIso = (iso: string) => new Date(iso + 'T12:00:00Z').getUTCDay()
+  const wd = wdIso(data), wdOf = (x: any) => wdIso(x.data)
+  // Giornate con a registro solo i fissi = presenze non ancora caricate: fuori dalla capacità (darebbero 20+ auto a persona)
+  const verdi = conAuto.filter(x => x.reale.livello === 'VERDE' && x.presenze?.dipendenti > (x.presenze.fissi?.length || 0))
+  const capacita = Math.max(3, pct(verdi.map(x => Number(x.auto) / x.presenze.dipendenti), P.capacitaPercentile) || 6)
+  const verdiAll = pct(verdi.map(x => Number(x.auto)), 0.5)
+  // Storico: mediana delle auto nello stesso giorno della settimana × stesso livello meteo
+  const memo: Record<string, { n: number; base: string }> = {}
+  const storico = (l: Livello, g: number) => memo[l + g] ||= (() => {
+    const stessoGiorno = conAuto.filter(x => x.reale.livello === l && wdOf(x) === g).map(x => Number(x.auto))
+    if (stessoGiorno.length >= 6) return { n: pct(stessoGiorno, 0.5), base: `${stessoGiorno.length} ${GIORNI[g]} ${LABEL[l].toLowerCase()}` }
+    const livelloTutti = conAuto.filter(x => x.reale.livello === l).map(x => Number(x.auto))
+    const verdiWd = verdi.filter(x => wdOf(x) === g).map(x => Number(x.auto))
+    const fattoreWd = verdiWd.length >= 5 && verdiAll ? pct(verdiWd, 0.5) / verdiAll : 1
+    return { n: (pct(livelloTutti, 0.5) || 0) * fattoreWd, base: `${livelloTutti.length} giorni ${LABEL[l].toLowerCase()} × ${GIORNI[g]}` }
+  })()
+  // Tendenza: auto reali ÷ auto che lo storico dava per quelle stesse giornate (col meteo reale, così la pioggia non conta due volte)
+  const daT = new Date(data + 'T12:00:00Z'); daT.setUTCDate(daT.getUTCDate() - P.tendenzaFinestra)
+  const recenti = rows.filter(x => x.auto != null && x.data >= daT.toISOString().slice(0, 10) && wdOf(x) !== 0).sort((a, b) => String(a.data).localeCompare(String(b.data)))
+  const rapporto = (g: any[]) => { const b = g.reduce((s, x) => s + storico(x.reale.livello, wdOf(x)).n, 0); return b ? g.reduce((s, x) => s + Number(x.auto), 0) / b : 1 }
+  const generale = recenti.slice(-P.tendenzaGiorni), stessoWd = recenti.filter(x => wdOf(x) === wd).slice(-P.tendenzaStessoGiorno)
+  let tendenza = 1
+  if (P.tendenzaGiorni > 0 && generale.length >= 8) tendenza = Math.min(P.tendenzaMax, Math.max(P.tendenzaMin, stessoWd.length >= 3 ? (rapporto(generale) + rapporto(stessoWd)) / 2 : rapporto(generale)))
+  const st = storico(lv, wd)
+  return { attese: Math.round(st.n * tendenza), atteseStorico: Math.round(st.n), tendenza: Math.round(tendenza * 100) / 100, capacita, base: st.base }
+}
+
 async function consiglioPersonale(sedeId: string, data: string, lv: Livello, cfg: Cfg): Promise<Consiglio | null> {
   const db = getFirestore()
   const da = new Date(data + 'T12:00:00Z'); da.setUTCDate(da.getUTCDate() - cfg.personale.giorniStorico)
@@ -230,22 +269,10 @@ async function consiglioPersonale(sedeId: string, data: string, lv: Livello, cfg
   const daIso = da.toISOString().slice(0, 10)
   const snap = await db.collection('meteoGiornata').where('sedeId', '==', sedeId).get()
   const rows = snap.docs.map(d => d.data()).filter(x => x.data >= daIso && x.data < data && x.reale && ((x.presenze?.dipendenti > 0) || x.incasso > 0))
-  const conAuto = rows.filter(x => Number(x.auto) > 0)
-  if (conAuto.length < 30) return null   // sede senza storico prenotazioni (Paesi Etnei self-service)
-  const wd = new Date(data + 'T12:00:00Z').getUTCDay()
-  const wdOf = (x: any) => new Date(x.data + 'T12:00:00Z').getUTCDay()
-  // Giornate con a registro solo i fissi = presenze non ancora caricate: fuori dalla capacità (darebbero 20+ auto a persona)
-  const verdi = conAuto.filter(x => x.reale.livello === 'VERDE' && x.presenze?.dipendenti > (x.presenze.fissi?.length || 0))
-  const capacita = Math.max(3, pct(verdi.map(x => Number(x.auto) / x.presenze.dipendenti), cfg.personale.capacitaPercentile) || 6)
-  const stessoGiorno = conAuto.filter(x => x.reale.livello === lv && wdOf(x) === wd).map(x => Number(x.auto))
-  let attese: number, base: string
-  if (stessoGiorno.length >= 6) { attese = pct(stessoGiorno, 0.5); base = `${stessoGiorno.length} ${GIORNI[wd]} ${LABEL[lv].toLowerCase()}` }
-  else {
-    const livelloTutti = conAuto.filter(x => x.reale.livello === lv).map(x => Number(x.auto))
-    const verdiWd = verdi.filter(x => wdOf(x) === wd).map(x => Number(x.auto)), verdiAll = verdi.map(x => Number(x.auto))
-    const fattoreWd = verdiWd.length >= 5 && pct(verdiAll, 0.5) ? pct(verdiWd, 0.5) / pct(verdiAll, 0.5) : 1
-    attese = Math.round((pct(livelloTutti, 0.5) || 0) * fattoreWd); base = `${livelloTutti.length} giorni ${LABEL[lv].toLowerCase()} × ${GIORNI[wd]}`
-  }
+  const stima = stimaAuto(rows, data, lv, cfg)
+  if (!stima) return null
+  const { capacita, base, atteseStorico, tendenza } = stima
+  let attese = stima.attese
   const prenSnap = await db.collection('prenotazioni').where('dataPren', '==', data).get()
   const prenotate = prenSnap.docs.filter(d => (d.data().sedeId || 'lungomare') === sedeId).length
   attese = Math.max(attese, prenotate)
@@ -263,7 +290,7 @@ async function consiglioPersonale(sedeId: string, data: string, lv: Livello, cfg
   const perGiorno = presenzePerGiorno(presSnap.docs.map(d => d.data()), daOrg.toISOString().slice(0, 10), data)
   const organico = Math.max(0, ...Object.entries(perGiorno).map(([g, docs]) => presenzeDaDocs(docs, cfg, sedeId, g).dipendenti)) || null
   if (organico && personale >= organico) { personale = organico; nota = [nota, "tutto l'organico"].filter(Boolean).join(' · ') }
-  return { personale, organico, fissi, attese, prenotate, capacita: Math.round(capacita * 10) / 10, base, nota, tappezzerie, caricoTappezzeria }
+  return { personale, organico, fissi, attese, atteseStorico, tendenza, prenotate, capacita: Math.round(capacita * 10) / 10, base, nota, tappezzerie, caricoTappezzeria }
 }
 
 function bloccoSede(sedeNome: string, s: Sintesi, lv: { livello: Livello; motivo: string }, cfg: Cfg, fonti: Partial<Record<FonteId, Sintesi>>, consiglio: Consiglio | null, precedente?: Livello): string {
@@ -276,7 +303,7 @@ ${lv.motivo}
 ${s.cielo?.testo || WC[s.wcPrevalente] || 'variabile'} · prob. pioggia max ${s.probMax}% · max ${s.tmax}° · vento ${s.ventoMax} km/h
 Ore con pioggia: ${ore} · dopodomani ${s.dopoMm} mm${incerto}
 Fonti ${accordo}/${n} · ${rigaFonti(fonti, cfg, lv.livello)}${consiglio ? `
-👥 <b>Personale consigliato: ${consiglio.personale}</b>${consiglio.fissi ? ` (${consiglio.fissi} fiss${consiglio.fissi === 1 ? 'o' : 'i'} + ${consiglio.personale - consiglio.fissi} a giornata)` : ''} · attese ~${consiglio.attese} auto (${consiglio.prenotate} già prenotate) · ~${consiglio.capacita} auto a persona${consiglio.tappezzerie ? ` · ${consiglio.tappezzerie} tappezzeri${consiglio.tappezzerie === 1 ? 'a' : 'e'} in lavorazione (+${String(consiglio.caricoTappezzeria).replace('.', ',')} persona)` : ''}${consiglio.nota ? ` · ${consiglio.nota}` : ''}` : ''}`
+👥 <b>Personale consigliato: ${consiglio.personale}</b>${consiglio.fissi ? ` (${consiglio.fissi} fiss${consiglio.fissi === 1 ? 'o' : 'i'} + ${consiglio.personale - consiglio.fissi} a giornata)` : ''} · attese ~${consiglio.attese} auto (${consiglio.prenotate} già prenotate${Math.abs(consiglio.tendenza - 1) >= 0.1 ? `, periodo ${consiglio.tendenza > 1 ? '+' : '−'}${Math.round(Math.abs(consiglio.tendenza - 1) * 100)}% sullo storico` : ''}) · ~${consiglio.capacita} auto a persona${consiglio.tappezzerie ? ` · ${consiglio.tappezzerie} tappezzeri${consiglio.tappezzerie === 1 ? 'a' : 'e'} in lavorazione (+${String(consiglio.caricoTappezzeria).replace('.', ',')} persona)` : ''}${consiglio.nota ? ` · ${consiglio.nota}` : ''}` : ''}`
 }
 
 function messaggioUnico(data: string, tipo: 'sera' | 'mattina', cfg: Cfg, blocchi: string[], nFonti: number): string {
