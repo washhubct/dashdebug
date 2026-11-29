@@ -33,7 +33,7 @@ interface Cfg {
   oraApertura: number; oraChiusura: number
   soglie: { rosso: { mm: number; ore: number }; arancio: { mm: number; ore: number }; giallo: { mm: number; ore: number; nuvole: number; dopoMm: number } }
   telegram: { chatProposta: string; chatDipendenti: string; inviaDipendenti: boolean }
-  personale: { min: number; max: number; giorniOrganico: number; capacitaPercentile: number; giorniStorico: number; oreTappezzeriaGiorno: number; oreGiornata: number; giorniLavorativiMese: number; tendenzaGiorni: number; tendenzaStessoGiorno: number; tendenzaFinestra: number; tendenzaMin: number; tendenzaMax: number; fissi: { nome: string; sedeId: string; costoMese: number; dal: string }[] }
+  personale: { min: number; max: number; giorniOrganico: number; capacitaPercentile: number; giorniStorico: number; datiDal: string; oreTappezzeriaGiorno: number; oreGiornata: number; giorniLavorativiMese: number; tendenzaGiorni: number; tendenzaStessoGiorno: number; tendenzaFinestra: number; tendenzaMin: number; tendenzaMax: number; fissi: { nome: string; sedeId: string; costoMese: number; dal: string }[] }
 }
 const CFG_DEFAULT: Cfg = {
   sedi: {
@@ -55,7 +55,10 @@ const CFG_DEFAULT: Cfg = {
   // rendendo rispetto allo storico: media tra gli ultimi tendenzaGiorni giorni lavorati e gli ultimi tendenzaStessoGiorno
   // stessi giorni della settimana (il sabato tiene anche quando i feriali calano). Sui 54 giorni 28/09–28/11:
   // errore medio 8,6 → 5,8 auto, persone-giorno di troppo 63 → 30.
-  personale: { min: 2, max: 7, giorniOrganico: 30, capacitaPercentile: 0.8, giorniStorico: 365, oreTappezzeriaGiorno: 2.5, oreGiornata: 8, giorniLavorativiMese: 26, tendenzaGiorni: 18, tendenzaStessoGiorno: 5, tendenzaFinestra: 60, tendenzaMin: 0.5, tendenzaMax: 1.3, fissi: [] },
+  // datiDal (Guido 29/11): si impara solo dalle giornate da quando il meteo è attivo (28/09/2026), con previsione, presenze,
+  // auto e tappezzerie misurate dal sistema; le giornate ricostruite a ritroso (ago 2025–set 2026) restano fuori.
+  // Sulle 21 giornate 05–28/11: errore medio 5,6 → 4,4 auto rispetto allo storico di un anno.
+  personale: { min: 2, max: 7, giorniOrganico: 30, capacitaPercentile: 0.8, giorniStorico: 365, datiDal: '2026-09-28', oreTappezzeriaGiorno: 2.5, oreGiornata: 8, giorniLavorativiMese: 26, tendenzaGiorni: 18, tendenzaStessoGiorno: 5, tendenzaFinestra: 60, tendenzaMin: 0.5, tendenzaMax: 1.3, fissi: [] },
 }
 
 async function getCfg(): Promise<Cfg> {
@@ -266,7 +269,7 @@ async function consiglioPersonale(sedeId: string, data: string, lv: Livello, cfg
   const db = getFirestore()
   const da = new Date(data + 'T12:00:00Z'); da.setUTCDate(da.getUTCDate() - cfg.personale.giorniStorico)
   // Solo filtro su sedeId (niente indice composito): le date si filtrano in memoria, sono poche centinaia di doc per sede
-  const daIso = da.toISOString().slice(0, 10)
+  const daGiorni = da.toISOString().slice(0, 10), daIso = cfg.personale.datiDal > daGiorni ? cfg.personale.datiDal : daGiorni
   const snap = await db.collection('meteoGiornata').where('sedeId', '==', sedeId).get()
   const rows = snap.docs.map(d => d.data()).filter(x => x.data >= daIso && x.data < data && x.reale && ((x.presenze?.dipendenti > 0) || x.incasso > 0))
   const stima = stimaAuto(rows, data, lv, cfg)
