@@ -31,7 +31,7 @@ interface SedeCfg { nome: string; lat: number; lon: number; attivo: boolean }
 interface Cfg {
   sedi: Record<string, SedeCfg>
   oraApertura: number; oraChiusura: number
-  soglie: { rosso: { mm: number; ore: number }; arancio: { mm: number; ore: number }; giallo: { mm: number; ore: number; nuvole: number; dopoMm: number } }
+  soglie: { rosso: { mm: number; ore: number }; arancio: { mm: number; ore: number }; giallo: { mm: number; ore: number; nuvole: number; dopoMm: number }; seguito: { autoMax: number; quotaFonti: number } }
   telegram: { chatProposta: string; chatDipendenti: string; inviaDipendenti: boolean }
   personale: { min: number; max: number; giorniOrganico: number; capacitaPercentile: number; giorniStorico: number; datiDal: string; oreTappezzeriaGiorno: number; oreGiornata: number; giorniLavorativiMese: number; tendenzaGiorni: number; tendenzaStessoGiorno: number; tendenzaFinestra: number; tendenzaMin: number; tendenzaMax: number; fissi: { nome: string; sedeId: string; costoMese: number; dal: string }[] }
 }
@@ -41,7 +41,12 @@ const CFG_DEFAULT: Cfg = {
     'paesi-etnei': { nome: 'Paesi Etnei', lat: 37.5665, lon: 15.1002, attivo: true },   // Via Galileo Galilei 28 (Lukoil), San Giovanni La Punta
   },
   oraApertura: 7, oraChiusura: 19,
-  soglie: { rosso: { mm: 8, ore: 8 }, arancio: { mm: 2, ore: 4 }, giallo: { mm: 0.1, ore: 1, nuvole: 70, dopoMm: 2 } },
+  // Soglie ritarate il 02/12/2026 sulle 56 giornate 28/09–01/12 (Guido: "giornata da chiusura e hai dato giallo").
+  // Con le vecchie (rosso 8 mm/8 h, arancio 2 mm/4 h) le giornate arancioni finivano con 0–4 auto: erano chiusure.
+  // Con queste il rosso prende 8 chiusure su 8 (prima 2) e nessuna giornata normale diventa arancio o rosso al mattino.
+  // seguito: il giorno dopo una giornata ferma (≤ autoMax auto, non verde) il maltempo che continua pesa un livello in più
+  // se almeno quotaFonti dei modelli dà pioggia (20/10, 21/10, 06/11, 01/12: 0–3 auto con previsioni da "ridotto").
+  soglie: { rosso: { mm: 2, ore: 4 }, arancio: { mm: 0.3, ore: 2 }, giallo: { mm: 0.1, ore: 1, nuvole: 70, dopoMm: 2 }, seguito: { autoMax: 5, quotaFonti: 0.4 } },
   telegram: { chatProposta: '', chatDipendenti: '', inviaDipendenti: false },
   // Consiglio personale: capacità = auto/persona all'80° percentile delle giornate asciutte ("quanto lava una persona quando c'è lavoro")
   // Tappezzeria: ogni lavoro in lavorazione occupa una persona ~2.5 h/giorno (stima da tarare: nei dati i giorni con
@@ -80,6 +85,7 @@ interface Sintesi {
   data: string; mm: number; ore: number; probMax: number; probMedia: number; nuvole: number; tmax: number; ventoMax: number
   mmGiorno: number; dopoMm: number; dopoOre: number; orePioggia: number[]; orario: Ora[]; wcPrevalente: number
   cielo?: Cielo
+  parziale?: boolean   // la fonte non copre le ore già passate: mmGiorno incompleto, fuori dalla mediana delle 24h
 }
 
 // Cielo per fascia (Guido 10/11: "verde con cielo coperto"). Il semaforo resta sulla pioggia — nei dati Lungomare
@@ -95,10 +101,10 @@ function cielo(orario: { h: number; nuvole: number }[]): Cielo {
 }
 
 // ── Fonti: più modelli indipendenti, mai un solo meteo (Guido 27/09). Tutte gratuite, senza chiave. ──
-type FonteId = 'best_match' | 'italia_meteo_arpae_icon_2i' | 'ecmwf_ifs025' | 'icon_seamless' | 'gfs_seamless' | 'meteofrance_seamless' | 'metno'
+type FonteId = 'best_match' | 'italia_meteo_arpae_icon_2i' | 'ecmwf_ifs025' | 'icon_seamless' | 'gfs_seamless' | 'meteofrance_seamless' | 'ukmo_seamless' | 'metno'
 // 3B Meteo/ilMeteo non hanno API gratuite: ItaliaMeteo ICON-2I (ARPAE, 2 km) è il modello ufficiale italiano.
-const FONTI: Record<FonteId, string> = { best_match: 'Open-Meteo', italia_meteo_arpae_icon_2i: 'ItaliaMeteo', ecmwf_ifs025: 'ECMWF', icon_seamless: 'ICON', gfs_seamless: 'GFS', meteofrance_seamless: 'MétéoFr', metno: 'MET.no' }
-const OM_MODELS: FonteId[] = ['best_match', 'italia_meteo_arpae_icon_2i', 'ecmwf_ifs025', 'icon_seamless', 'gfs_seamless', 'meteofrance_seamless']
+const FONTI: Record<FonteId, string> = { best_match: 'Open-Meteo', italia_meteo_arpae_icon_2i: 'ItaliaMeteo', ecmwf_ifs025: 'ECMWF', icon_seamless: 'ICON', gfs_seamless: 'GFS', meteofrance_seamless: 'MétéoFr', ukmo_seamless: 'UKMO', metno: 'MET.no' }
+const OM_MODELS: FonteId[] = ['best_match', 'italia_meteo_arpae_icon_2i', 'ecmwf_ifs025', 'icon_seamless', 'gfs_seamless', 'meteofrance_seamless', 'ukmo_seamless']
 
 const r1 = (n: number) => Math.round(n * 10) / 10
 const mediana = (a: number[]) => { const s = [...a].sort((x, y) => x - y); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : 0 }
@@ -126,6 +132,7 @@ function sintesi(data: string, cfg: Cfg, giorno: Ora[], dopo: Ora[]): Sintesi {
   }
 }
 
+const giornoPrima = (iso: string) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10) }
 const giornoDopo = (iso: string) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10) }
 
 // Open-Meteo: un'unica chiamata con più modelli (variabili suffissate _modello). reale=true → analisi dei giorni passati
@@ -174,8 +181,10 @@ async function fonteMetNo(sede: SedeCfg, cfg: Cfg, data: string): Promise<Sintes
   }
   const ore = (iso: string) => [...perOra.entries()].filter(([k]) => k.startsWith(iso)).map(([, o]) => o).sort((a, b) => a.h - b.h)
   const giorno = ore(data)
-  if (giorno.length < 20) { console.warn(`MET.no: solo ${giorno.length} ore per ${data}`); return null }
-  return sintesi(data, cfg, giorno, ore(giornoDopo(data)))
+  // Al ricalcolo delle 06:00 MET.no parte dall'ora corrente (18 ore): prima veniva scartato sempre. Basta che copra l'apertura.
+  const apertura = giorno.filter(o => o.h >= cfg.oraApertura && o.h < cfg.oraChiusura).length
+  if (apertura < cfg.oraChiusura - cfg.oraApertura) { console.warn(`MET.no: solo ${apertura} ore di apertura per ${data}`); return null }
+  return { ...sintesi(data, cfg, giorno, ore(giornoDopo(data))), parziale: giorno.length < 24 }
 }
 
 interface Previsione { ensemble: Sintesi; fonti: Partial<Record<FonteId, Sintesi>> }
@@ -194,7 +203,7 @@ async function previsioneMultiFonte(sede: SedeCfg, cfg: Cfg, data: string): Prom
     data, mm: r1(mediana(list.map(s => s.mm))), ore: Math.round(mediana(list.map(s => s.ore))),
     probMax: Math.max(...list.map(s => s.probMax)), probMedia: Math.round(mediana(list.map(s => s.probMedia))),
     nuvole: Math.round(mediana(list.map(s => s.nuvole))), tmax: Math.round(mediana(list.map(s => s.tmax))), ventoMax: Math.round(mediana(list.map(s => s.ventoMax))),
-    mmGiorno: r1(mediana(list.map(s => s.mmGiorno))), dopoMm: r1(mediana(list.map(s => s.dopoMm))), dopoOre: Math.round(mediana(list.map(s => s.dopoOre))),
+    mmGiorno: r1(mediana((list.some(s => !s.parziale) ? list.filter(s => !s.parziale) : list).map(s => s.mmGiorno))), dopoMm: r1(mediana(list.map(s => s.dopoMm))), dopoOre: Math.round(mediana(list.map(s => s.dopoOre))),
     orePioggia, orario: base.orario, wcPrevalente: base.wcPrevalente,
     cielo: cielo(ore.map(h => ({ h, nuvole: mediana(list.map(s => s.orario.find(o => o.h === h)?.nuvole).filter((n): n is number => n != null)) }))),
   }
@@ -208,15 +217,27 @@ async function realeOpenMeteo(sede: SedeCfg, cfg: Cfg, data: string): Promise<Si
   return f.best_match
 }
 
-function livello(s: Sintesi, cfg: Cfg): { livello: Livello; motivo: string } {
+export function livello(s: Pick<Sintesi, 'mm' | 'ore' | 'mmGiorno' | 'nuvole' | 'dopoMm'>, cfg: Cfg): { livello: Livello; motivo: string } {
   const S = cfg.soglie
   const mm = Math.max(s.mm, s.mmGiorno * 0.8)   // pioggia notturna forte pesa comunque (strade bagnate, clienti che non vengono)
   if (mm >= S.rosso.mm || s.ore >= S.rosso.ore) return { livello: 'ROSSO', motivo: `pioggia ${s.mm} mm in ${s.ore} ore di apertura (${s.mmGiorno} mm nelle 24h)` }
-  if (mm >= S.arancio.mm || s.ore >= S.arancio.ore) return { livello: 'ARANCIO', motivo: `pioggia ${s.mm} mm in ${s.ore} ore (${s.mmGiorno} mm nelle 24h)` }
+  if (s.mm >= S.arancio.mm || s.ore >= S.arancio.ore) return { livello: 'ARANCIO', motivo: `pioggia ${s.mm} mm in ${s.ore} ore (${s.mmGiorno} mm nelle 24h)` }
   if (s.mm >= S.giallo.mm || s.ore >= S.giallo.ore) return { livello: 'GIALLO', motivo: `pioggia debole ${s.mm} mm (${s.ore} h)` }
   if (s.nuvole >= S.giallo.nuvole) return { livello: 'GIALLO', motivo: `niente pioggia ma molto nuvoloso (${s.nuvole}%)` }
   if (s.dopoMm >= S.giallo.dopoMm) return { livello: 'GIALLO', motivo: `niente pioggia, ma dopodomani ${s.dopoMm} mm` }
   return { livello: 'VERDE', motivo: 'niente pioggia' }
+}
+
+// Maltempo che continua: ieri giornata ferma (aperti, non verde, quasi nessuna auto) e oggi una buona parte dei modelli dà
+// ancora pioggia → un livello in più. La gente non lava l'auto il giorno dopo la pioggia se ne è prevista altra.
+const SCALA: Livello[] = ['VERDE', 'GIALLO', 'ARANCIO', 'ROSSO']
+export function livelloConSeguito(lv: { livello: Livello; motivo: string }, fonti: Pick<Sintesi, 'mm' | 'mmGiorno'>[], ieri: any, cfg: Cfg): { livello: Livello; motivo: string } {
+  const S = cfg.soglie.seguito
+  if (!ieri || !fonti.length || lv.livello === 'VERDE' || lv.livello === 'ROSSO' || isDomenica(String(ieri.data || ''))) return lv
+  const ieriFermo = (ieri.livello && ieri.livello !== 'VERDE' && ieri.auto != null && Number(ieri.auto) <= S.autoMax) || ieri.livello === 'ROSSO'
+  const quota = fonti.filter(f => f.mm >= 0.1 || f.mmGiorno >= 1).length / fonti.length
+  if (!ieriFermo || quota < S.quotaFonti) return lv
+  return { livello: SCALA[SCALA.indexOf(lv.livello) + 1], motivo: `${lv.motivo} · ieri giornata ferma e il maltempo continua` }
 }
 
 const WC: Record<number, string> = { 0: 'sereno', 1: 'poco nuvoloso', 2: 'nuvoloso', 3: 'coperto', 45: 'nebbia', 48: 'nebbia', 51: 'pioviggine', 53: 'pioviggine', 55: 'pioviggine', 61: 'pioggia debole', 63: 'pioggia', 65: 'pioggia forte', 80: 'rovesci', 81: 'rovesci', 82: 'rovesci forti', 95: 'temporale', 96: 'temporale', 99: 'temporale' }
@@ -240,28 +261,42 @@ export function stimaAuto(rows: any[], data: string, lv: Livello, cfg: Cfg): { a
   if (conAuto.length < 30) return null   // sede senza storico prenotazioni (Paesi Etnei self-service)
   const wdIso = (iso: string) => new Date(iso + 'T12:00:00Z').getUTCDay()
   const wd = wdIso(data), wdOf = (x: any) => wdIso(x.data)
+  // Livello di ogni giornata passata ricalcolato con le soglie di oggi, a partire dalla PREVISIONE che il sistema aveva
+  // (mediana delle fonti del mattino, o della sera): "quando dico arancio, quante auto arrivano". L'analisi Open-Meteo
+  // a posteriori sbaglia troppo sulla pioggia locale (20/10: 5 ore di pioggia all'aeroporto, analisi 0 mm) e resta solo
+  // come ripiego. Sulle 23 giornate 05/11–01/12: errore medio 4,4 auto (4,8 con le soglie vecchie, 6,3 con l'analisi).
+  const lvMemo = new Map<any, Livello>()
+  const lvR = (x: any): Livello => { if (!lvMemo.has(x)) lvMemo.set(x, (() => {
+    const f = Object.values(x.fontiMattina || x.fontiSera || {}) as any[]
+    const m = (k: string) => mediana(f.map(o => Number(o[k]) || 0))
+    if (f.length >= 3) return livello({ mm: r1(m('mm')), ore: Math.round(m('ore')), mmGiorno: r1(m('mmGiorno')), nuvole: Math.round(m('nuvole')), dopoMm: r1(m('dopoMm')) }, cfg).livello
+    if (x.reale?.mm != null) return livello({ mm: Number(x.reale.mm) || 0, ore: Number(x.reale.ore) || 0, mmGiorno: Number(x.reale.mmGiorno) || 0, nuvole: Number(x.reale.nuvole) || 0, dopoMm: 0 }, cfg).livello
+    return x.reale.livello as Livello
+  })()); return lvMemo.get(x) as Livello }
   // Giornate con a registro solo i fissi = presenze non ancora caricate: fuori dalla capacità (darebbero 20+ auto a persona)
-  const verdi = conAuto.filter(x => x.reale.livello === 'VERDE' && x.presenze?.dipendenti > (x.presenze.fissi?.length || 0))
+  const verdi = conAuto.filter(x => lvR(x) === 'VERDE' && x.presenze?.dipendenti > (x.presenze.fissi?.length || 0))
   const capacita = Math.max(3, pct(verdi.map(x => Number(x.auto) / x.presenze.dipendenti), P.capacitaPercentile) || 6)
   const verdiAll = pct(verdi.map(x => Number(x.auto)), 0.5)
   // Storico: mediana delle auto nello stesso giorno della settimana × stesso livello meteo
   const memo: Record<string, { n: number; base: string }> = {}
   const storico = (l: Livello, g: number) => memo[l + g] ||= (() => {
-    const stessoGiorno = conAuto.filter(x => x.reale.livello === l && wdOf(x) === g).map(x => Number(x.auto))
+    const stessoGiorno = conAuto.filter(x => lvR(x) === l && wdOf(x) === g).map(x => Number(x.auto))
     if (stessoGiorno.length >= 6) return { n: pct(stessoGiorno, 0.5), base: `${stessoGiorno.length} ${GIORNI[g]} ${LABEL[l].toLowerCase()}` }
-    const livelloTutti = conAuto.filter(x => x.reale.livello === l).map(x => Number(x.auto))
+    const livelloTutti = conAuto.filter(x => lvR(x) === l).map(x => Number(x.auto))
     const verdiWd = verdi.filter(x => wdOf(x) === g).map(x => Number(x.auto))
     const fattoreWd = verdiWd.length >= 5 && verdiAll ? pct(verdiWd, 0.5) / verdiAll : 1
     return { n: (pct(livelloTutti, 0.5) || 0) * fattoreWd, base: `${livelloTutti.length} giorni ${LABEL[l].toLowerCase()} × ${GIORNI[g]}` }
   })()
-  // Tendenza: auto reali ÷ auto che lo storico dava per quelle stesse giornate (col meteo reale, così la pioggia non conta due volte)
+  // Tendenza: auto reali ÷ auto che lo storico dava per quelle stesse giornate (col livello di quel giorno, così la pioggia non conta due volte)
   const daT = new Date(data + 'T12:00:00Z'); daT.setUTCDate(daT.getUTCDate() - P.tendenzaFinestra)
   const recenti = rows.filter(x => x.auto != null && x.data >= daT.toISOString().slice(0, 10) && wdOf(x) !== 0).sort((a, b) => String(a.data).localeCompare(String(b.data)))
-  const rapporto = (g: any[]) => { const b = g.reduce((s, x) => s + storico(x.reale.livello, wdOf(x)).n, 0); return b ? g.reduce((s, x) => s + Number(x.auto), 0) / b : 1 }
+  const rapporto = (g: any[]) => { const b = g.reduce((s, x) => s + storico(lvR(x), wdOf(x)).n, 0); return b ? g.reduce((s, x) => s + Number(x.auto), 0) / b : 1 }
   const generale = recenti.slice(-P.tendenzaGiorni), stessoWd = recenti.filter(x => wdOf(x) === wd).slice(-P.tendenzaStessoGiorno)
   let tendenza = 1
   if (P.tendenzaGiorni > 0 && generale.length >= 8) tendenza = Math.min(P.tendenzaMax, Math.max(P.tendenzaMin, stessoWd.length >= 3 ? (rapporto(generale) + rapporto(stessoWd)) / 2 : rapporto(generale)))
-  const st = storico(lv, wd)
+  // Mai più auto attese con un semaforo peggiore: con pochi giorni per livello la mediana può uscire rovesciata
+  const st = { ...storico(lv, wd) }
+  for (const l of SCALA.slice(0, SCALA.indexOf(lv))) { const m = storico(l, wd).n; if (m > 0) st.n = Math.min(st.n, m) }
   return { attese: Math.round(st.n * tendenza), atteseStorico: Math.round(st.n), tendenza: Math.round(tendenza * 100) / 100, capacita, base: st.base }
 }
 
@@ -328,9 +363,10 @@ async function previsione(tipo: 'sera' | 'mattina') {
     if (!sede.attivo) continue
     try {
       const { ensemble: s, fonti } = await previsioneMultiFonte(sede, cfg, data)
-      const lv = livello(s, cfg)
       const ref = db.doc(`meteoGiornata/${sedeId}_${data}`)
-      const prev = (await ref.get()).data()
+      const [prevSnap, ieriSnap] = await Promise.all([ref.get(), db.doc(`meteoGiornata/${sedeId}_${giornoPrima(data)}`).get()])
+      const prev = prevSnap.data()
+      const lv = livelloConSeguito(livello(s, cfg), Object.values(fonti) as Sintesi[], ieriSnap.data(), cfg)
       const precedente: Livello | undefined = prev?.livello
       const fontiDoc: Record<string, unknown> = {}
       for (const [k, f] of Object.entries(fonti) as [FonteId, Sintesi][]) fontiDoc[k] = { nome: FONTI[k], mm: f.mm, ore: f.ore, nuvole: f.nuvole, probMax: f.probMax, mmGiorno: f.mmGiorno, dopoMm: f.dopoMm, orePioggia: f.orePioggia, livello: livello(f, cfg).livello }
