@@ -33,7 +33,7 @@ interface Cfg {
   oraApertura: number; oraChiusura: number
   soglie: { rosso: { mm: number; ore: number }; arancio: { mm: number; ore: number }; giallo: { mm: number; ore: number; nuvole: number; dopoMm: number }; seguito: { autoMax: number; quotaFonti: number } }
   telegram: { chatProposta: string; chatDipendenti: string; inviaDipendenti: boolean }
-  personale: { min: number; max: number; giorniOrganico: number; capacitaPercentile: number; giorniStorico: number; datiDal: string; oreTappezzeriaGiorno: number; oreGiornata: number; giorniLavorativiMese: number; tendenzaGiorni: number; tendenzaStessoGiorno: number; tendenzaFinestra: number; tendenzaMin: number; tendenzaMax: number; fissi: { nome: string; sedeId: string; costoMese: number; dal: string }[] }
+  personale: { min: number; max: number; giorniOrganico: number; capacitaPercentile: number; giorniStorico: number; datiDal: string; oreTappezzeriaGiorno: number; oreGiornata: number; giorniLavorativiMese: number; tendenzaGiorni: number; tendenzaStessoGiorno: number; tendenzaFinestra: number; tendenzaMin: number; tendenzaMax: number; fissi: { nome: string; sedeId: string; costoMese: number; dal: string; assenze?: { dal: string; al: string; motivo?: string }[] }[] }
 }
 const CFG_DEFAULT: Cfg = {
   sedi: {
@@ -78,6 +78,9 @@ async function getCfg(): Promise<Cfg> {
 const giornoRome = (offset: number) => new Date(Date.now() + offset * 86400000).toLocaleDateString('en-CA', { timeZone: TZ })
 const GIORNI = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab']
 const fmtData = (iso: string) => { const d = new Date(iso + 'T12:00:00Z'); return `${GIORNI[d.getUTCDay()]} ${iso.slice(8, 10)}/${iso.slice(5, 7)}` }
+// Fisso al lavoro in quel giorno: dopo `dal` e fuori dai periodi di assenza (ferie, malattia: config/meteo.personale.fissi[].assenze)
+const fissoPresente = (f: Cfg['personale']['fissi'][number], sedeId: string | undefined, data: string | undefined) =>
+  !!data && f.sedeId === sedeId && data >= f.dal && !(f.assenze || []).some(a => data >= a.dal && data <= a.al)
 const isDomenica = (iso: string) => new Date(iso + 'T12:00:00Z').getUTCDay() === 0
 
 interface Ora { h: number; mm: number; prob: number | null; nuvole: number; wc: number; temp: number; vento: number }
@@ -224,7 +227,7 @@ export function livello(s: Pick<Sintesi, 'mm' | 'ore' | 'mmGiorno' | 'nuvole' | 
   if (s.mm >= S.arancio.mm || s.ore >= S.arancio.ore) return { livello: 'ARANCIO', motivo: `pioggia ${s.mm} mm in ${s.ore} ore (${s.mmGiorno} mm nelle 24h)` }
   if (s.mm >= S.giallo.mm || s.ore >= S.giallo.ore) return { livello: 'GIALLO', motivo: `pioggia debole ${s.mm} mm (${s.ore} h)` }
   if (s.nuvole >= S.giallo.nuvole) return { livello: 'GIALLO', motivo: `niente pioggia ma molto nuvoloso (${s.nuvole}%)` }
-  if (s.dopoMm >= S.giallo.dopoMm) return { livello: 'GIALLO', motivo: `niente pioggia, ma dopodomani ${s.dopoMm} mm` }
+  if (s.dopoMm >= S.giallo.dopoMm) return { livello: 'GIALLO', motivo: `niente pioggia, ma il giorno dopo ${s.dopoMm} mm` }
   return { livello: 'VERDE', motivo: 'niente pioggia' }
 }
 
@@ -321,7 +324,7 @@ async function consiglioPersonale(sedeId: string, data: string, lv: Livello, cfg
   let personale = Math.min(cfg.personale.max, Math.max(cfg.personale.min, Math.ceil(attese / capacita + caricoTappezzeria)))
   let nota: string | null = null
   if (lv === 'ROSSO') { personale = Math.min(personale, Math.max(cfg.personale.min, Math.ceil(caricoTappezzeria))); nota = 'valutare chiusura' + (tappezzerie ? ', le tappezzerie si lavorano al coperto' : '') }
-  const fissi = cfg.personale.fissi.filter(f => f.sedeId === sedeId && data >= f.dal).length
+  const fissi = cfg.personale.fissi.filter(f => fissoPresente(f, sedeId, data)).length
   personale = Math.max(personale, fissi)
   const daOrg = new Date(data + 'T12:00:00Z'); daOrg.setUTCDate(daOrg.getUTCDate() - cfg.personale.giorniOrganico)
   const presSnap = await db.collection('presenzeDipendenti').where('sedeId', '==', sedeId).get()
@@ -331,7 +334,7 @@ async function consiglioPersonale(sedeId: string, data: string, lv: Livello, cfg
   return { personale, organico, fissi, attese, atteseStorico, tendenza, prenotate, capacita: Math.round(capacita * 10) / 10, base, nota, tappezzerie, caricoTappezzeria }
 }
 
-function bloccoSede(sedeNome: string, s: Sintesi, lv: { livello: Livello; motivo: string }, cfg: Cfg, fonti: Partial<Record<FonteId, Sintesi>>, consiglio: Consiglio | null, precedente?: Livello): string {
+function bloccoSede(sedeNome: string, s: Sintesi, lv: { livello: Livello; motivo: string }, cfg: Cfg, fonti: Partial<Record<FonteId, Sintesi>>, consiglio: Consiglio | null, precedente?: Livello, tipo: 'sera' | 'mattina' = 'sera'): string {
   const ore = s.orePioggia.length ? s.orePioggia.map(h => String(h).padStart(2, '0')).join(' ') : 'nessuna'
   const n = Object.keys(fonti).length, accordo = Object.values(fonti).filter(f => livello(f as Sintesi, cfg).livello === lv.livello).length
   const incerto = s.mm >= 0.1 && s.probMax < 50 ? '\n⚠️ probabilità bassa: previsione incerta' : ''
@@ -339,7 +342,7 @@ function bloccoSede(sedeNome: string, s: Sintesi, lv: { livello: Livello; motivo
   return `${EMOJI[lv.livello]} <b>${sedeNome} — ${LABEL[lv.livello]}</b>${cambio}
 ${lv.motivo}
 ${s.cielo?.testo || WC[s.wcPrevalente] || 'variabile'} · prob. pioggia max ${s.probMax}% · max ${s.tmax}° · vento ${s.ventoMax} km/h
-Ore con pioggia: ${ore} · dopodomani ${s.dopoMm} mm${incerto}
+Ore con pioggia: ${ore} · ${tipo === 'mattina' ? 'domani' : 'dopodomani'} ${s.dopoMm} mm${incerto}
 Fonti ${accordo}/${n} · ${rigaFonti(fonti, cfg, lv.livello)}${consiglio ? `
 👥 <b>Personale consigliato: ${consiglio.personale}</b>${consiglio.fissi ? ` (${consiglio.fissi} fiss${consiglio.fissi === 1 ? 'o' : 'i'} + ${consiglio.personale - consiglio.fissi} a giornata)` : ''} · attese ~${consiglio.attese} auto (${consiglio.prenotate} già prenotate${Math.abs(consiglio.tendenza - 1) >= 0.1 ? `, periodo ${consiglio.tendenza > 1 ? '+' : '−'}${Math.round(Math.abs(consiglio.tendenza - 1) * 100)}% sullo storico` : ''}) · ~${consiglio.capacita} auto a persona${consiglio.tappezzerie ? ` · ${consiglio.tappezzerie} tappezzeri${consiglio.tappezzerie === 1 ? 'a' : 'e'} in lavorazione (+${String(consiglio.caricoTappezzeria).replace('.', ',')} persona)` : ''}${consiglio.nota ? ` · ${consiglio.nota}` : ''}` : ''}`
 }
@@ -382,7 +385,7 @@ async function previsione(tipo: 'sera' | 'mattina') {
       console.log(`${tipo} ${sedeId} ${data}: ${lv.livello} — ${lv.motivo} (${Object.keys(fonti).length} fonti)${consiglio ? ` · personale ${consiglio.personale} per ~${consiglio.attese} auto` : ''}`)
       if (!precedente || precedente !== lv.livello) cambiato = true
       nFonti = Math.max(nFonti, Object.keys(fonti).length)
-      blocchi.push(bloccoSede(sede.nome, s, lv, cfg, fonti, consiglio, tipo === 'mattina' ? precedente : undefined))
+      blocchi.push(bloccoSede(sede.nome, s, lv, cfg, fonti, consiglio, tipo === 'mattina' ? precedente : undefined, tipo))
       refs.push(ref)
     } catch (e: any) { console.error(`meteo ${tipo} ${sedeId}:`, e.message) }
   }
@@ -419,13 +422,14 @@ export function presenzeDaDocs(docs: any[], cfg?: Cfg, sedeId?: string, data?: s
     for (const [nome, c] of Object.entries(d.dettaglio || {})) if (Number(c) > 0 && !nomi.includes(nome)) nomi.push(nome)
     costo += Number(d.costoTotale) || 0
   }
-  // Fissi a stipendio: presenti sempre, costo = quota giornaliera del mensile
+  // Fissi a stipendio: presenti sempre tranne nelle assenze; il costo (quota giornaliera del mensile) corre anche in ferie
   const fissi: string[] = []
   for (const f of cfg?.personale.fissi || []) {
     if (f.sedeId !== sedeId || !data || data < f.dal) continue
+    costo += f.costoMese / (cfg?.personale.giorniLavorativiMese || 26)
+    if (!fissoPresente(f, sedeId, data)) continue
     if (!nomi.includes(f.nome)) nomi.push(f.nome)
     fissi.push(f.nome)
-    costo += f.costoMese / (cfg?.personale.giorniLavorativiMese || 26)
   }
   return { dipendenti: nomi.length, nomi, fissi, costo: Math.round(costo * 100) / 100 }
 }
