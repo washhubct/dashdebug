@@ -36,8 +36,22 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 let pronto = false, erroriConsecutivi = 0, pausaFinoA = 0, inviatiOggi = 0, giorno = isoDay(oraRoma());
 
+// ─── Anti-blocco (09/12/2026: il ciclo è rimasto fermo per ~1 h su una chiamata senza risposta) ───
+// Ogni chiamata a WhatsApp e a Firestore nel ciclo ha un tempo massimo; un guardiano separato
+// fa uscire il processo (codice 2 → launchd lo rilancia) se il ciclo non chiude un giro per troppo tempo.
+const T_FS = 30e3, T_WA = 60e3;
+let fase = 'avvio', ultimoGiro = Date.now(), maxPausaMs = DEFAULT_LIMITI.maxPausaSec * 1000;
+class Scaduta extends Error {}
+function conTempo(promessa, ms, cosa) {
+  let t;
+  const scade = new Promise((_, rej) => { t = setTimeout(() => { log('SCADUTA:', cosa, `(${ms / 1000}s)`); rej(new Scaduta(`${cosa}: nessuna risposta in ${ms / 1000}s`)); }, ms); });
+  return Promise.race([Promise.resolve(promessa), scade]).finally(() => clearTimeout(t));
+}
+// Solo le chiamate del ciclo segnano la fase (gli eventi del client non devono sovrascriverla)
+const passo = (promessa, ms, cosa) => { fase = cosa; return conTempo(promessa, ms, cosa); };
+
 async function statoWorker(extra = {}) {
-  await cfgRef.set({ via: 'web', worker: { online: pronto, ultimoPing: Date.now(), inviatiOggi, giorno, pausaFinoA, ...extra } }, { merge: true });
+  await conTempo(cfgRef.set({ via: 'web', worker: { online: pronto, ultimoPing: Date.now(), inviatiOggi, giorno, pausaFinoA, ...extra } }, { merge: true }), T_FS, 'firestore: stato worker');
 }
 
 const client = new Client({
@@ -92,52 +106,84 @@ function telefonoWA(raw) {
 async function inviaUno(doc) {
   const m = doc.data();
   const tel = telefonoWA(m.telefono);
-  const fallisci = async (errore) => { await doc.ref.update({ stato: 'fallito', errore, tentativi: (m.tentativi || 0) + 1, aggiornato: Date.now() }); log('FALLITO', m.nome, tel, errore); };
+  const segna = (dati, cosa) => passo(doc.ref.update({ ...dati, aggiornato: Date.now() }), T_FS, cosa);
+  const fallisci = async (errore) => { await segna({ stato: 'fallito', errore, tentativi: (m.tentativi || 0) + 1 }, 'firestore: segna fallito'); log('FALLITO', m.nome, tel, errore); };
   if (!tel) return fallisci('telefono non valido');
   let numId;
-  try { numId = await client.getNumberId(tel); } catch (e) { erroriConsecutivi++; return fallisci('verifica numero: ' + e.message); }
+  try { numId = await passo(client.getNumberId(tel), T_WA, 'whatsapp: verifica numero'); } catch (e) { erroriConsecutivi++; return fallisci('verifica numero: ' + e.message); }
   if (!numId) return fallisci('numero non su WhatsApp');
+  // Niente doppi invii (rischio ban): il documento esce da `in_coda` PRIMA di inviare. Il ciclo prende solo
+  // `in_coda`, quindi un messaggio rimasto `invio_in_corso` (processo morto durante l'invio) o `incerto`
+  // (invio scaduto: non si sa se è partito) non viene MAI ripreso da solo: lo si guarda a mano.
+  await segna({ stato: 'invio_in_corso', invioIniziatoTs: Date.now() }, 'firestore: segna invio in corso');
   try {
-    await client.sendMessage(numId._serialized, varia(m.testo));
-  } catch (e) { erroriConsecutivi++; return fallisci('invio: ' + e.message); }
+    await passo(client.sendMessage(numId._serialized, varia(m.testo)), T_WA, 'whatsapp: invio messaggio');
+  } catch (e) {
+    erroriConsecutivi++;
+    if (e instanceof Scaduta) { await segna({ stato: 'incerto', errore: 'invio scaduto: non si sa se è partito, non riprovato', tentativi: (m.tentativi || 0) + 1 }, 'firestore: segna incerto'); log('INCERTO', m.nome, tel); return; }
+    return fallisci('invio: ' + e.message);
+  }
   erroriConsecutivi = 0; inviatiOggi++;
-  await doc.ref.update({ stato: 'inviato', inviatoTs: Date.now(), aggiornato: Date.now(), errore: null });
+  await segna({ stato: 'inviato', inviatoTs: Date.now(), errore: null }, 'firestore: segna inviato');
   if (m.clienteId) {
     const ric = { data: isoDay(oraRoma()), segmento: m.segmento || 'campagna', template: m.template || 'custom', operatore: m.operatore || 'worker', via: 'whatsapp-web' };
-    await db.doc(`clienti/${m.clienteId}`).set({ ultimoRichiamo: ric.data, richiami: admin.firestore.FieldValue.arrayUnion(ric) }, { merge: true });
+    await passo(db.doc(`clienti/${m.clienteId}`).set({ ultimoRichiamo: ric.data, richiami: admin.firestore.FieldValue.arrayUnion(ric) }, { merge: true }), T_FS, 'firestore: richiamo cliente');
   }
   log('inviato →', m.nome, tel, `(${inviatiOggi} oggi)`);
 }
 
 async function loop() {
   while (true) {
+    ultimoGiro = Date.now();
     try {
       const now = oraRoma();
       if (isoDay(now) !== giorno) { giorno = isoDay(now); inviatiOggi = 0; }
-      const cfg = (await cfgRef.get()).data() || {};
+      const cfg = (await passo(cfgRef.get(), T_FS, 'firestore: leggi config')).data() || {};
       const lim = { ...DEFAULT_LIMITI, ...(cfg.limiti || {}) };
-      await statoWorker();
+      maxPausaMs = Math.max(lim.maxPausaSec, lim.minPausaSec) * 1000;
+      fase = 'firestore: stato worker'; await statoWorker();
       const h = now.getHours();
       const puoInviare = pronto && cfg.enabled !== false && Date.now() > pausaFinoA && h >= lim.oraInizio && h < lim.oraFine && inviatiOggi < lim.maxGiorno;
       if (puoInviare) {
         const pronti = snap => snap.docs.filter(d => !(Number(d.data().nonPrima) > Date.now()));
-        let docs = pronti(await db.collection('whatsappCoda').where('stato', '==', 'in_coda').where('priorita', '==', 10).limit(20).get());
+        let docs = pronti(await passo(db.collection('whatsappCoda').where('stato', '==', 'in_coda').where('priorita', '==', 10).limit(20).get(), T_FS, 'firestore: leggi coda'));
         // Campagne (priorità bassa) solo se esplicitamente riabilitate: config/whatsapp.soloTransazionali=false
-        if (!docs.length && cfg.soloTransazionali === false) docs = pronti(await db.collection('whatsappCoda').where('stato', '==', 'in_coda').limit(30).get());
+        if (!docs.length && cfg.soloTransazionali === false) docs = pronti(await passo(db.collection('whatsappCoda').where('stato', '==', 'in_coda').limit(30).get(), T_FS, 'firestore: leggi coda campagne'));
         // Priorità prima (post-pagamento = 10), poi in ordine di arrivo
         const prossimo = docs.sort((a, b) => (b.data().priorita || 0) - (a.data().priorita || 0) || (a.data().creato || 0) - (b.data().creato || 0))[0];
         if (prossimo) {
           await inviaUno(prossimo);
-          if (erroriConsecutivi >= 3) { pausaFinoA = Date.now() + 30 * 60e3; erroriConsecutivi = 0; log('3 errori di fila: pausa 30 min'); await statoWorker({ errore: 'pausa 30 min dopo 3 errori' }); }
+          if (erroriConsecutivi >= 3) { pausaFinoA = Date.now() + 30 * 60e3; erroriConsecutivi = 0; log('3 errori di fila: pausa 30 min'); fase = 'firestore: stato worker'; await statoWorker({ errore: 'pausa 30 min dopo 3 errori' }); }
           const pausa = (lim.minPausaSec + Math.random() * (lim.maxPausaSec - lim.minPausaSec)) * 1000;
-          await sleep(pausa);
+          fase = 'pausa fra due messaggi'; await sleep(pausa);
           continue;
         }
       }
     } catch (e) { log('loop error:', e.message); }
-    await sleep(15000);
+    fase = 'attesa 15s'; await sleep(15000);
   }
 }
+
+// Guardiano: un giro dura al massimo ~8 chiamate Firestore (8×30s) + 2 WhatsApp (2×60s) + la pausa fra due
+// messaggi; con 10 min di margine sopra la pausa massima scatta solo se qualcosa è davvero appeso.
+const SOGLIA_GUARDIANO_MS = () => 10 * 60e3 + maxPausaMs;
+let uscendo = false;
+async function uscitaForzata(motivo) {
+  if (uscendo) return; uscendo = true;
+  log('GUARDIANO:', motivo, '→ esco con codice 2, launchd mi rilancia');
+  setTimeout(() => process.exit(2), 20e3).unref();   // comunque fuori entro 20 s
+  pronto = false;
+  try { await conTempo(cfgRef.set({ worker: { online: false, errore: 'guardiano: ' + motivo } }, { merge: true }), 5e3, 'firestore: stato uscita'); } catch {}
+  // Chrome di puppeteer: prima chiusura pulita, poi kill del processo principale (i suoi figli escono con lui)
+  const chrome = client.pupBrowser?.process?.();
+  try { await conTempo(client.destroy(), 8e3, 'whatsapp: chiusura client'); } catch {}
+  if (chrome && chrome.exitCode === null && !chrome.killed) { try { chrome.kill('SIGKILL'); log('chrome', chrome.pid, 'terminato'); } catch {} }
+  process.exit(2);
+}
+setInterval(() => {
+  const fermo = Date.now() - ultimoGiro;
+  if (fermo > SOGLIA_GUARDIANO_MS()) uscitaForzata(`ciclo fermo da ${Math.round(fermo / 1000)}s, ultima fase: ${fase}`);
+}, 30e3);
 
 client.initialize();
 loop();
