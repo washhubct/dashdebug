@@ -847,7 +847,6 @@
 </div>
 </div>
 </div>
-</div>
 
 
 <div class="page" id="page-fidelai">
@@ -859,23 +858,23 @@
 </div>
 </div>
 
-<div style="display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:12px" id="fidelaiGrid">
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:18px;margin-top:12px" id="fidelaiGrid">
 
-  <div style="background:var(--bg3);border-radius:var(--r);padding:22px;border:2px solid var(--gold,#C8A84E)">
+  <div style="background:var(--bg3);border-radius:var(--r);padding:22px;border:2px solid var(--gold,#C8A84E);min-width:0">
     <div style="font:600 12px var(--mono);color:var(--tx3);text-transform:uppercase;letter-spacing:.5px;margin-bottom:14px">🎁 Riscatta premio</div>
     <p style="font:400 13px var(--f);color:var(--tx2);margin-bottom:18px">Il cliente apre la card sul telefono, clicca "Riscatta", vede un codice 4 cifre e te lo detta. Tu lo digiti qui.</p>
     <div style="display:flex;gap:8px;margin-bottom:14px">
-      <input id="fidelaiCodeInput" type="text" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="0000" style="flex:1;font:700 28px var(--mono);text-align:center;letter-spacing:14px;padding:14px;background:var(--bg2);border:1px solid var(--brd);border-radius:var(--r2);color:var(--tx)">
+      <input id="fidelaiCodeInput" type="text" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="0000" size="4" style="flex:1;min-width:0;font:700 28px var(--mono);text-align:center;letter-spacing:clamp(6px,2.5vw,14px);padding:14px;background:var(--bg2);border:1px solid var(--brd);border-radius:var(--r2);color:var(--tx)">
       <button class="btn btn-primary" id="fidelaiRedeemBtn" style="padding:0 22px;font:600 14px var(--f)">Applica</button>
     </div>
     <div id="fidelaiRedeemResult" style="display:none;padding:14px;border-radius:var(--r2);font:400 13px var(--f);line-height:1.5"></div>
   </div>
 
-  <div style="background:var(--bg3);border-radius:var(--r);padding:22px">
+  <div style="background:var(--bg3);border-radius:var(--r);padding:22px;min-width:0">
     <div style="font:600 12px var(--mono);color:var(--tx3);text-transform:uppercase;letter-spacing:.5px;margin-bottom:14px">🔍 Cerca cliente</div>
     <p style="font:400 13px var(--f);color:var(--tx2);margin-bottom:14px">Digita il telefono per vedere punti, premi e ultime transazioni del cliente.</p>
     <div style="display:flex;gap:8px;margin-bottom:14px">
-      <input id="fidelaiLookupInput" type="tel" inputmode="tel" placeholder="333 1234567" style="flex:1;padding:12px 14px;background:var(--bg2);border:1px solid var(--brd);border-radius:var(--r2);font:500 15px var(--mono);color:var(--tx)">
+      <input id="fidelaiLookupInput" type="tel" inputmode="tel" placeholder="333 1234567" style="flex:1;min-width:0;padding:12px 14px;background:var(--bg2);border:1px solid var(--brd);border-radius:var(--r2);font:500 15px var(--mono);color:var(--tx)">
       <button class="btn" id="fidelaiLookupBtn" style="padding:0 18px;font:600 13px var(--f)">Cerca</button>
     </div>
     <div id="fidelaiLookupResult" style="display:none"></div>
@@ -886,8 +885,8 @@
 <!-- Programma fedeltà: punti, premi, WhatsApp grazie+recensione dopo il pagamento (js/moduli/fidelity-programma.js) -->
 <div id="fpBox" style="margin-top:22px">
   <div class="kpis" id="fpKpis" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));margin-bottom:16px"></div>
-  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:18px">
-    <div style="background:var(--bg3);border-radius:var(--r);padding:22px">
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:18px">
+    <div style="background:var(--bg3);border-radius:var(--r);padding:22px;min-width:0">
       <div style="font:600 12px var(--mono);color:var(--tx3);text-transform:uppercase;letter-spacing:.5px;margin-bottom:12px">⭐ Punti e premi</div>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
         <label style="font:600 13px var(--f)">Punti per ogni €1 speso</label>
@@ -901,7 +900,7 @@
       </div>
       <div id="fpMsgProgramma" style="font:500 12px var(--f);margin-top:8px"></div>
     </div>
-    <div style="background:var(--bg3);border-radius:var(--r);padding:22px">
+    <div style="background:var(--bg3);border-radius:var(--r);padding:22px;min-width:0">
       <div style="font:600 12px var(--mono);color:var(--tx3);text-transform:uppercase;letter-spacing:.5px;margin-bottom:12px">📲 Grazie + recensione Google dopo il pagamento</div>
       <p style="font:400 12px var(--f);color:var(--tx2);margin-bottom:12px">Quando un lavaggio o una tappezzeria viene pagato, al cliente arriva <b>un solo</b> WhatsApp (mai due volte allo stesso numero) con il grazie e il link per recensirci su Google. Parte dal Mac Mini, in orario 9-20, dopo il ritardo impostato. I punti fedeltà restano da parte <span id="fpPendDays">30</span> giorni.</p>
       <label style="display:flex;align-items:center;gap:8px;font:600 13px var(--f);margin-bottom:8px;cursor:pointer"><input type="checkbox" id="fpAttivo"> Messaggio attivo</label>
@@ -922,7 +921,7 @@
 </div>
 </div>
 
-</div></div>
+</div></div></div>
 
 <div class="loader" id="loader" style="display:none"><div class="spinner"></div><p>Caricamento dati...</p></div>
 
