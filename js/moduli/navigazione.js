@@ -68,6 +68,14 @@ export function initNavigazione() {
         });
     });
 
+    // --- Blocco presenze del mattino: ricontrolla a dati aggiornati e allo scattare del giorno ---
+    document.addEventListener('presenzeAggiornate', verificaBloccoPresenze);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) verificaBloccoPresenze(); });
+    setInterval(() => {
+        if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+        verificaBloccoPresenze();
+    }, 60000);
+
     // --- Logout ---
     const logoutBtn = sidebar?.querySelector('.sb-logout');
     if (logoutBtn) {
@@ -75,7 +83,62 @@ export function initNavigazione() {
     }
 }
 
+// ─── BLOCCO DEL MATTINO: PRIMA LE PRESENZE ───
+// L'operatore a Lungomare (lun–sab) non apre nessun'altra sezione finché non ha salvato le
+// presenze di oggi. L'admin non è mai bloccato. Se le presenze non sono state lette (rete,
+// permessi) non si blocca: meglio lavorare senza controllo che restare chiusi fuori.
+const SEDI_BLOCCO_PRESENZE = ['lungomare'];
+
+export function presenzeMancanti() {
+    if (!state.currentUser || state.currentUser.role === 'admin') return false;
+    if (!SEDI_BLOCCO_PRESENZE.includes(state.sedeAttiva)) return false;
+    if (state._presenzeSede !== state.sedeAttiva) return false;
+    const d = new Date();
+    if (d.getDay() === 0) return false; // domenica chiuso
+    const oggi = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return !(state.presenzeDB || []).some(p => p.dataISO === oggi && (Number(p.costoTotale) > 0 || p.chiuso));
+}
+
+function avvisoBloccoPresenze(mostra, evidenzia) {
+    let box = document.getElementById('prezBlocco');
+    document.body.classList.toggle('blocco-presenze', mostra);
+    if (!mostra) { box?.remove(); return; }
+    if (!box) {
+        box = document.createElement('div');
+        box.id = 'prezBlocco';
+        box.style.cssText = 'margin:0 0 14px;padding:14px 16px;border-radius:12px;border:2px solid var(--red);background:var(--red1);color:var(--tx);font:600 15px var(--f);transition:transform .15s';
+        box.textContent = `🔒 Prima di iniziare inserisci le presenze di oggi (${new Date().toLocaleDateString('it-IT')}): scrivi la paga di chi è presente e premi Salva. Le altre sezioni si aprono subito dopo.`;
+        // Giornata di chiusura (pioggia, festivo): sblocca senza presenze, resta scritto sul giorno
+        const btn = document.createElement('button');
+        btn.className = 'btn';
+        btn.textContent = '🚫 Oggi chiusi';
+        btn.title = 'Oggi non si lavora: segna la giornata come chiusa e sblocca la dashboard';
+        btn.style.cssText = 'display:block;margin-top:10px';
+        btn.addEventListener('click', () => document.dispatchEvent(new Event('presenzeOggiChiuso')));
+        box.appendChild(btn);
+        document.getElementById('page-presenze')?.prepend(box);
+    }
+    if (evidenzia) {
+        box.style.transform = 'scale(1.02)';
+        setTimeout(() => { box.style.transform = ''; }, 250);
+        box.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+}
+
+// Da chiamare quando cambiano i dati (avvio, cambio sede, presenze salvate) o passa il tempo
+export function verificaBloccoPresenze() {
+    const mancanti = presenzeMancanti();
+    const pagina = document.querySelector('.page.show')?.id;
+    if (mancanti && pagina !== 'page-presenze') goPage('presenze');
+    else avvisoBloccoPresenze(mancanti, false);
+}
+
 export function goPage(id) {
+    const bloccato = presenzeMancanti();
+    const respinto = bloccato && id !== 'presenze';
+    if (respinto) id = 'presenze';
+    avvisoBloccoPresenze(bloccato, respinto);
+
     document.querySelectorAll('.page').forEach(p => p.classList.remove('show'));
     document.querySelectorAll('.sb-item').forEach(i => i.classList.remove('on'));
 

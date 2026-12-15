@@ -72,6 +72,8 @@ export function initPresenze() {
         disegna();
     });
     document.getElementById('prezSaveBtn')?.addEventListener('click', salvaPresenza);
+    // Pulsante "Oggi chiusi" dell'avviso di blocco del mattino (navigazione.js)
+    document.addEventListener('presenzeOggiChiuso', segnaOggiChiuso);
 
     // Navigazione mese del riepilogo (per vedere anche i mesi passati)
     document.getElementById('prezMesePrev')?.addEventListener('click', () => {
@@ -163,6 +165,8 @@ function sincronizza() {
 // Aggiorna anche state per dashboard e report
 function pubblica() {
     state.presenzeDB = [...presenzeLocali];
+    state._presenzeSede = cacheSede || state.sedeAttiva;
+    document.dispatchEvent(new Event('presenzeAggiornate')); // sblocca/riattiva il blocco del mattino (navigazione.js)
 }
 
 // ─── TROVA PRESENZE PER DATA (formato YYYY-MM-DD) ───
@@ -252,7 +256,7 @@ function disegna() {
         const hasData = !!presenza;
 
         html += `<tr style="${rowStyle}">
-            <td style="font:500 11px var(--mono)">${giorno} ${day.getDate()}/${day.getMonth() + 1}${isOggi ? ' <span class="badge g" style="font-size:7px">OGGI</span>' : ''}</td>
+            <td style="font:500 11px var(--mono)">${giorno} ${day.getDate()}/${day.getMonth() + 1}${isOggi ? ' <span class="badge g" style="font-size:7px">OGGI</span>' : ''}${presenza?.chiuso ? ' <span class="badge" style="font-size:7px">🚫 CHIUSO</span>' : ''}</td>
             ${cells}
             <td style="text-align:center;font:700 12px var(--f);color:${totGiorno > 0 ? 'var(--red)' : 'var(--tx3)'}">${totGiorno > 0 ? '€' + totGiorno : '—'}</td>
             <td>${hasData ? `<button class="act-btn del del-prez" data-date="${dataISO}" title="Elimina presenze di questa giornata">✕</button>` : ''}</td>
@@ -638,7 +642,8 @@ async function salvaPresenza() {
             dettaglio: dettaglio,
             costoTotale: costoTotale,
             timestamp: Date.now(),
-            sedeId: state.sedeAttiva
+            sedeId: state.sedeAttiva,
+            chiuso: false
         };
 
         if (esistente && esistente._id) {
@@ -667,6 +672,76 @@ async function salvaPresenza() {
         console.error('Errore salvataggio presenze:', e);
         if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '⚠️ Errore salvataggio!'; }
     }
+}
+
+// ─── OGGI CHIUSI ───
+// Giornata senza lavoro (pioggia, festivo): un record a costo zero con `chiuso: true`, così il
+// blocco del mattino si toglie e sul giorno resta scritto "Chiuso". Si annulla con la ✕ della riga.
+async function segnaOggiChiuso() {
+    const dataISO = fmtDI(new Date());
+    const dataIta = dataISO.split('-').reverse().join('/');
+    if (!confirm(`Confermi che oggi (${dataIta}) siamo chiusi e non lavora nessuno?\nSe poi si apre, inserisci le presenze normalmente.`)) return;
+    await sync;
+    const esistente = getPresenzaByDate(dataISO);
+    const record = { dataISO, data: dataIta, dettaglio: {}, costoTotale: 0, chiuso: true, timestamp: Date.now(), sedeId: state.sedeAttiva };
+    try {
+        if (esistente && esistente._id) {
+            await fsUpdateDoc(fsDoc(db, 'presenzeDipendenti', esistente._id), record);
+            Object.assign(esistente, record);
+        } else {
+            const ref = await fsAddDoc(fsCollection(db, 'presenzeDipendenti'), record);
+            presenzeLocali.push({ ...record, _id: ref.id });
+        }
+        pubblica();
+        disegna();
+    } catch (e) {
+        console.error('Errore salvataggio giornata chiusa:', e);
+        alert('Errore: giornata chiusa non salvata. Riprova.');
+    }
+}
+
+// ─── PROMEMORIA SETTIMANALE PAESI ETNEI ───
+// A Paesi Etnei niente blocco: una volta a settimana (primo accesso dell'operatore da lunedì)
+// un messaggio con i giorni della settimana scorsa rimasti senza presenze. Se non manca niente, tace.
+export async function promemoriaPaesiEtnei() {
+    const SEDE = 'paesi-etnei';
+    if (!state.currentUser || state.currentUser.role === 'admin' || !(state.sedePermesse || []).includes(SEDE)) return;
+    const lunedi = getMonday(new Date());
+    const chiave = 'prezPromemoriaPE';
+    if (localStorage.getItem(chiave) === fmtDI(lunedi)) return; // già visto questa settimana
+    if (document.getElementById('prezPromemoriaPE')) return;
+    let fatti;
+    try {
+        const snap = await fsGetDocs(query(fsCollection(db, 'presenzeDipendenti'), where('sedeId', '==', SEDE)));
+        fatti = new Set(snap.docs.map(d => d.data()).filter(p => Number(p.costoTotale) > 0 || p.chiuso).map(p => p.dataISO));
+    } catch (e) { console.warn('promemoria Paesi Etnei:', e?.message); return; }
+    const mancanti = [];
+    for (let i = 7; i >= 1; i--) {
+        const d = new Date(lunedi); d.setDate(d.getDate() - i);
+        if (!fatti.has(fmtDI(d))) mancanti.push(`${GIORNI_S[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1}`);
+    }
+    if (!mancanti.length) { localStorage.setItem(chiave, fmtDI(lunedi)); return; }
+
+    const overlay = document.createElement('div');
+    overlay.id = 'prezPromemoriaPE';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:10002;display:flex;align-items:center;justify-content:center;padding:20px';
+    overlay.innerHTML = `<div style="background:var(--bg2);border-radius:var(--r);padding:22px 20px;max-width:440px;width:100%;box-shadow:var(--shadow-xl)">
+        <h3 style="margin:0 0 8px">👷 Presenze Paesi Etnei</h3>
+        <p style="font-size:14px;color:var(--tx2);margin:0 0 6px">Ricordati di inserire le presenze di Paesi Etnei della settimana scorsa. Giorni senza presenze:</p>
+        <p style="font:600 14px var(--f);margin:0 0 6px">${mancanti.join(' · ')}</p>
+        <p style="font-size:12px;color:var(--tx3);margin:0 0 16px">Se in quei giorni non ha lavorato nessuno, non serve fare niente.</p>
+        <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+            <button class="btn" id="prezPEDopo">Ho capito</button>
+            <button class="btn btn-primary" id="prezPEVai">Apri presenze Paesi Etnei</button>
+        </div></div>`;
+    document.body.appendChild(overlay);
+    const chiudi = () => { localStorage.setItem(chiave, fmtDI(lunedi)); overlay.remove(); };
+    overlay.querySelector('#prezPEDopo').onclick = chiudi;
+    overlay.querySelector('#prezPEVai').onclick = () => {
+        chiudi();
+        document.querySelector(`.sb-sede-btn[data-sede="${SEDE}"]`)?.click();
+        document.getElementById('nav-presenze')?.click();
+    };
 }
 
 // ─── ELIMINA PRESENZA ───

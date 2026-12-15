@@ -5,7 +5,7 @@ import { auth, fsGetDocs, fsGetDoc, fsCollection, fsDoc, db } from './firebase-c
 import { query, where } from 'https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js';
 
 import { initAuth, isAdmin } from './moduli/auth.js';
-import { initNavigazione, goPage } from './moduli/navigazione.js';
+import { initNavigazione, goPage, verificaBloccoPresenze } from './moduli/navigazione.js';
 import { initCassa, renderCassa } from './moduli/cassa.js';
 import { initLog, renderCancellazioni } from './moduli/log.js';
 import { initGiornalieri, renderGiornalieri } from './moduli/giornalieri.js';
@@ -398,6 +398,7 @@ async function initFirebaseData() {
                     const snap = await fsGetDocs(query(fsCollection(db, "presenzeDipendenti"), where("sedeId", "==", state.sedeAttiva)));
                     state.presenzeDB = [];
                     snap.forEach(docSnap => state.presenzeDB.push(docSnap.data()));
+                    state._presenzeSede = state.sedeAttiva; // blocco del mattino: le presenze di questa sede sono note
                     console.log(`Presenze caricate: ${state.presenzeDB.length} record`);
                 } catch (presErr) {
                     console.warn("Presenze non disponibili:", presErr.message);
@@ -435,6 +436,8 @@ async function initFirebaseData() {
     if(!document.querySelector('.page.show') || document.querySelector('.page.show').id === 'page-dashboard') {
         goPage('cassa');
     }
+    verificaBloccoPresenze(); // operatore senza presenze di oggi → pagina Presenze, il resto resta chiuso
+    presenzeMod.promemoriaPaesiEtnei?.();   // una volta a settimana: giorni di Paesi Etnei senza presenze
 
     // Chiusura giornate: server-side, Cloud Function `chiusuraGiornaliera`
     // (ore 21:00 Europe/Rome). Rimossa dal client il 16/07/2026: eseguirla
