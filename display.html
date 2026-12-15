@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0F0F0F">
+<meta name="theme-color" content="#FFF8E7">
 <title>Wash Hub · Schermo cassa</title>
 <!--
   Schermo cassa (tablet al bancone, Fully Kiosk) — 07/10/2026
@@ -13,70 +13,119 @@
   Login una volta con display@washhub.it (sessione persistente). ?sede=paesi-etnei per l'altra sede.
 -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;800&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Geist:wght@500;700&family=Instrument+Serif:ital@1&display=swap" rel="stylesheet">
 <style>
-  :root { --y:#F5C518; --k:#0F0F0F; --gold:#C8A84E; }
+  /* Grafica 15/12/2026: stile "Silvio in piazza" (crema, bordi neri, ombre piene, sticker storti,
+     Bricolage + Instrument Serif corsivo) con i colori Wash Hub (giallo/nero + rosso e azzurro del logo). */
+  :root { --y:#F5C518; --k:#0F0F0F; --crema:#FFF8E7; --rosso:#E8222B; --azzurro:#7CC4EE;
+          --molla:cubic-bezier(.34,1.56,.64,1); --disp:'Bricolage Grotesque',system-ui,sans-serif; --ui:Geist,system-ui,sans-serif; }
   * { box-sizing:border-box; margin:0; padding:0; }
-  html,body { height:100%; background:var(--k); color:#fff; font-family:Inter,system-ui,sans-serif; overflow:hidden; -webkit-user-select:none; user-select:none; cursor:none; }
+  html,body { height:100%; background:var(--crema); color:var(--k); font-family:var(--ui); overflow:hidden; -webkit-user-select:none; user-select:none; cursor:none; }
   #riposo, #grazie, #login { position:fixed; inset:0; }
-  #riposo video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
-  #riposo .velo { position:absolute; inset:0; background:linear-gradient(180deg,rgba(0,0,0,.25),rgba(0,0,0,.55)); }
-  #riposo .marchio { position:absolute; left:0; right:0; bottom:7vh; display:flex; flex-direction:column; align-items:center; gap:1.5vh; text-align:center; }
-  #riposo .marchio img { width:min(42vw,420px); filter:drop-shadow(0 6px 24px rgba(0,0,0,.6)); }
-  #riposo .claim { font:600 clamp(16px,2.6vw,30px) 'Bricolage Grotesque',system-ui; color:#fff; text-shadow:0 2px 12px rgba(0,0,0,.6); }
-  #riposo .card-hint { font:600 clamp(12px,1.8vw,20px) Inter; color:var(--y); }
+  em { font-family:'Instrument Serif',Georgia,serif; font-style:italic; font-weight:400; letter-spacing:0; }
+  .sticker { display:inline-block; background:var(--rosso); color:#fff; font:800 clamp(16px,min(2.2vw,3.6vh),30px)/1 var(--disp); letter-spacing:.04em; text-transform:uppercase;
+             padding:.5em .8em; border:3px solid var(--k); border-radius:12px; box-shadow:4px 4px 0 var(--k); transform:rotate(-3deg); }
 
-  #grazie { display:none; background:radial-gradient(circle at 50% 30%, #2a2410 0%, var(--k) 70%); align-items:center; justify-content:center; padding:4vh 4vw; }
-  #grazie.on { display:flex; animation:entra .5s cubic-bezier(.2,.9,.3,1.2); }
-  @keyframes entra { from { opacity:0; transform:scale(.96); } to { opacity:1; transform:none; } }
-  .box { display:grid; grid-template-columns:1fr auto; gap:5vw; align-items:center; max-width:1200px; width:100%; }
-  @media (orientation:portrait) { .box { grid-template-columns:1fr; text-align:center; justify-items:center; gap:4vh; } }
-  .ciao { font:800 clamp(34px,6.5vw,84px)/1 'Bricolage Grotesque',system-ui; letter-spacing:-.02em; }
-  .ciao span { color:var(--y); }
-  .sotto { font:400 clamp(16px,2.4vw,28px)/1.35 Inter; color:rgba(255,255,255,.82); margin-top:2.2vh; max-width:28ch; }
-  .punti { display:inline-flex; align-items:baseline; gap:.4em; margin-top:2.6vh; padding:.5em .9em; border-radius:999px; background:rgba(200,168,78,.16); border:1px solid rgba(200,168,78,.5); color:var(--gold); font:700 clamp(16px,2.4vw,28px) Inter; }
-  .qrbox { background:#fff; border-radius:28px; padding:clamp(14px,2vw,26px); box-shadow:0 0 0 6px var(--y), 0 20px 60px rgba(0,0,0,.6); text-align:center; }
-  .qrbox canvas, .qrbox img { display:block; width:min(36vw,46vh,380px); height:auto; image-rendering:pixelated; }
-  .qrbox .lbl { color:var(--k); font:700 clamp(13px,1.7vw,19px) Inter; margin-top:10px; }
-  .barra { position:fixed; left:0; bottom:0; height:6px; background:var(--y); width:100%; transform-origin:left; }
+  /* ── A riposo: video in cornice + invito alla card ── */
+  #riposo { display:grid; grid-template-columns:1.08fr 1fr; gap:4.5vw; align-items:center; padding:6vh 4.5vw; background:var(--crema); overflow:hidden; }
+  #riposo::before { content:''; position:absolute; right:-14vw; bottom:-22vw; width:52vw; height:52vw; border-radius:50%; background:var(--y); }
+  #riposo::after  { content:''; position:absolute; left:-7vw; top:-9vw; width:22vw; height:22vw; border-radius:50%; background:var(--azzurro); opacity:.55; }
+  #riposo > * { position:relative; z-index:1; }
+  .cornice { position:relative; transform:rotate(-1.6deg); }
+  .cornice video { display:block; width:100%; aspect-ratio:16/9; object-fit:cover; background:var(--k); border:5px solid var(--k); border-radius:28px; box-shadow:12px 12px 0 var(--k); }
+  .cornice img { position:absolute; left:-5vw; top:-11vh; width:min(25vw,40vh,330px); transform:rotate(-5deg); filter:drop-shadow(0 6px 0 rgba(15,15,15,.18)); }
+  .invito { display:flex; flex-direction:column; align-items:flex-start; gap:2.6vh; }
+  .invito h1 { font:800 clamp(44px,min(7.4vw,13.5vh),132px)/.92 var(--disp); letter-spacing:-.035em; }
+  .invito h1 em { font-size:1.08em; padding:0 .06em .06em; background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 20' preserveAspectRatio='none'%3E%3Cpath d='M4 13 C 50 3, 95 18, 196 6' stroke='%23E8222B' stroke-width='6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat 50% 100% / 100% .3em; }
+  .invito p { font:500 clamp(22px,min(3vw,5.2vh),44px)/1.2 var(--ui); max-width:17em; }
+  .invito p b { font-weight:700; background:var(--y); padding:0 .18em; border-radius:6px; }
+  .cta { display:inline-flex; align-items:center; gap:.5em; background:var(--k); color:var(--y); font:800 clamp(22px,min(2.8vw,5.4vh),46px)/1 var(--disp); letter-spacing:-.01em; white-space:nowrap;
+         padding:.62em .9em; border-radius:999px; border:4px solid var(--k); box-shadow:7px 7px 0 var(--rosso); animation:batti 2.4s var(--molla) infinite; }
+  .cta i { font-style:normal; display:inline-block; animation:dito 1.2s ease-in-out infinite; }
+  @keyframes batti { 0%,70%,100% { transform:rotate(-1.5deg) scale(1); } 80% { transform:rotate(-1.5deg) scale(1.06); } }
+  @keyframes dito { 0%,100% { transform:translateX(0); } 50% { transform:translateX(.22em); } }
+  @media (orientation:portrait) {
+    #riposo { grid-template-columns:1fr; grid-template-rows:auto auto; align-content:center; gap:6vh; padding:9vh 7vw 6vh; }
+    .sticker { font-size:clamp(16px,3.2vw,34px); }
+    .cornice img { left:-4vw; top:-7vh; width:min(34vw,300px); }
+    .invito { align-items:center; text-align:center; }
+    .invito h1 { font-size:clamp(48px,13vw,150px); }
+    .invito p { font-size:clamp(22px,4.6vw,50px); }
+    .cta { font-size:clamp(24px,5.4vw,58px); }
+  }
 
-  #login { display:none; align-items:center; justify-content:center; background:var(--k); cursor:auto; }
-  #login form { width:min(90vw,360px); display:flex; flex-direction:column; gap:12px; }
-  #login input, #login button { font:500 16px Inter; padding:14px; border-radius:12px; border:1px solid #333; background:#1a1a1a; color:#fff; }
-  #login button { background:var(--y); color:var(--k); font-weight:700; border:0; }
-  #login .err { color:#ff8a8a; font-size:13px; min-height:18px; }
-  #stato { position:fixed; top:8px; right:10px; width:10px; height:10px; border-radius:50%; background:#444; opacity:.6; }
+  /* ── Dopo il pagamento: grazie + QR della card ── */
+  #grazie { display:none; background:var(--y); align-items:center; justify-content:center; padding:5vh 5vw 7vh; overflow:hidden; }
+  #grazie::before { content:''; position:absolute; left:-12vw; bottom:-18vw; width:44vw; height:44vw; border-radius:50%; background:#fff; opacity:.28; }
+  #grazie.on { display:flex; animation:entra .55s var(--molla); }
+  @keyframes entra { from { opacity:0; transform:scale(.94); } to { opacity:1; transform:none; } }
+  .box { position:relative; display:grid; grid-template-columns:1fr auto; gap:5vw; align-items:center; max-width:1500px; width:100%; }
+  .ciao { font:800 clamp(52px,min(8.6vw,16vh),150px)/.92 var(--disp); letter-spacing:-.035em; }
+  .ciao em { font-size:1.08em; }
+  .sotto { font:700 clamp(24px,min(3.3vw,5.6vh),48px)/1.18 var(--ui); margin-top:3vh; max-width:15em; }
+  .punti { display:inline-flex; align-items:baseline; gap:.4em; margin-top:3.4vh; padding:.5em .85em; border-radius:18px; background:var(--k); color:var(--y);
+           font:800 clamp(20px,min(2.7vw,5vh),44px)/1 var(--disp); white-space:nowrap; box-shadow:6px 6px 0 #fff; transform:rotate(-1.5deg); }
+  .qrwrap { position:relative; }
+  .qrwrap .sticker { position:absolute; left:-1.4em; top:-1em; z-index:2; transform:rotate(-7deg); animation:dondola 2.2s ease-in-out infinite; }
+  @keyframes dondola { 0%,100% { transform:rotate(-7deg); } 50% { transform:rotate(-2deg) scale(1.05); } }
+  .qrbox { background:#fff; border:5px solid var(--k); border-radius:32px; padding:clamp(16px,2.2vw,30px); box-shadow:14px 14px 0 var(--k); text-align:center; transform:rotate(1.6deg); }
+  .qrbox canvas, .qrbox img { display:block; width:min(38vw,56vh,520px); height:auto; image-rendering:pixelated; }
+  .qrbox .lbl { color:var(--k); font:800 clamp(20px,min(2.6vw,4.4vh),38px)/1.1 var(--disp); margin-top:.6em; }
+  .barra { position:fixed; left:0; bottom:0; height:12px; background:var(--k); width:100%; transform-origin:left; }
+  @media (orientation:portrait) {
+    .box { grid-template-columns:1fr; text-align:center; justify-items:center; gap:7vh; }
+    .ciao { font-size:clamp(52px,14vw,170px); }
+    .sotto { font-size:clamp(24px,5vw,54px); margin-left:auto; margin-right:auto; }
+    .punti { font-size:clamp(24px,5.2vw,56px); }
+    .qrbox canvas, .qrbox img { width:min(62vw,40vh,620px); }
+    .qrbox .lbl { font-size:clamp(20px,4.4vw,44px); }
+  }
+
+  #login { display:none; align-items:center; justify-content:center; background:var(--crema); cursor:auto; z-index:5; }
+  #login form { width:min(90vw,400px); display:flex; flex-direction:column; gap:14px; }
+  #login input, #login button { font:500 18px var(--ui); padding:16px; border-radius:14px; border:3px solid var(--k); background:#fff; color:var(--k); }
+  #login button { background:var(--y); font:800 20px var(--disp); box-shadow:5px 5px 0 var(--k); }
+  #login label { display:flex; align-items:center; gap:10px; color:var(--k); font:500 16px var(--ui); padding:4px 2px; }
+  #login .err { color:var(--rosso); font-size:15px; font-weight:700; min-height:20px; }
+  #stato { position:fixed; top:8px; right:10px; width:10px; height:10px; border-radius:50%; background:#bbb; opacity:.7; z-index:6; }
 </style>
 </head>
 <body>
-<div id="riposo">
-  <video id="vid" src="img/display/loop.mp4" autoplay muted loop playsinline></video>
-  <div class="velo"></div>
-  <div class="marchio">
+<div id="riposo" style="display:none">
+  <div class="cornice">
+    <video id="vid" src="img/display/loop.mp4" autoplay muted loop playsinline></video>
     <img src="img/display/logo.png" alt="Wash Hub">
-    <div class="claim">Il tuo pit-stop sul lungomare di Catania</div>
-    <div class="card-hint">💎 Chiedi la tua card fedeltà: i punti partono dal primo lavaggio</div>
+  </div>
+  <div class="invito">
+    <span class="sticker">Card fedeltà</span>
+    <h1>Prendi la<br>tua <em>card.</em></h1>
+    <p>Punti <b>dal primo lavaggio</b>, premi da riscattare. Si attiva in 30 secondi.</p>
+    <div class="cta">Chiedila qui in cassa <i>👉</i></div>
   </div>
 </div>
 
 <div id="grazie">
   <div class="box">
     <div>
-      <div class="ciao">Grazie <span id="gNome"></span>!</div>
+      <div class="ciao">Grazie<em id="gNome"></em>!</div>
       <div class="sotto" id="gSotto"></div>
       <div class="punti" id="gPunti" style="display:none"></div>
     </div>
-    <div class="qrbox" id="gQr"><div id="qr"></div><div class="lbl" id="gQrLbl">Inquadra con la fotocamera</div></div>
+    <div class="qrwrap">
+      <span class="sticker">📱 Inquadrami</span>
+      <div class="qrbox" id="gQr"><div id="qr"></div><div class="lbl" id="gQrLbl">Inquadra con la fotocamera</div></div>
+    </div>
   </div>
   <div class="barra" id="barra"></div>
 </div>
 
 <div id="login">
   <form id="fLogin">
-    <img src="img/display/logo.png" alt="" style="width:180px;margin:0 auto 10px">
+    <img src="img/display/logo.png" alt="" style="width:220px;margin:0 auto 6px">
     <input id="lEmail" type="email" placeholder="Email schermo" autocomplete="username" value="display@washhub.it">
     <input id="lPwd" type="password" placeholder="Password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false">
-    <label style="display:flex;align-items:center;gap:10px;color:#ccc;font:500 15px Inter;padding:4px 2px"><input type="checkbox" id="lShow" style="width:22px;height:22px;padding:0"> Mostra password</label>
+    <label><input type="checkbox" id="lShow" style="width:22px;height:22px;padding:0"> Mostra password</label>
     <button>Collega schermo</button>
     <div class="err" id="lErr"></div>
   </form>
@@ -104,7 +153,7 @@ let timer = null, ultimoTs = 0;
 
 function riposo() {
   $('grazie').classList.remove('on');
-  $('riposo').style.display = 'block';
+  $('riposo').style.display = 'grid';
   $('vid').play().catch(() => {});
 }
 
@@ -112,7 +161,7 @@ async function mostra(p) {
   clearTimeout(timer);
   const tel = String(p.telefono || '').replace(/\D/g, '').replace(/^39(?=3\d{8,9}$)/, '');
   const nome = (String(p.nome || '').trim().split(/\s+/)[0] || '').toLowerCase().replace(/^./, c => c.toUpperCase());
-  $('gNome').textContent = nome || '';
+  $('gNome').textContent = nome ? ' ' + nome : '';
   $('gPunti').style.display = 'none';
   let haCard = false, saldo = 0;
   if (tel.length >= 9) {
@@ -126,18 +175,18 @@ async function mostra(p) {
   try { const m = await getDoc(doc(fdb, `merchants/${MERCHANT}`)); ppe = m.data()?.loyaltyConfig?.pointsPerEuro ?? 1; } catch (e) {}
   const pt = Math.round(Number(p.importo || 0) * ppe);
   if (haCard) {
-    $('gSotto').textContent = 'Inquadra il QR per vedere la tua card e i premi che puoi già riscattare.';
+    $('gSotto').textContent = 'Inquadra il QR: guarda la tua card e i premi che puoi già riscattare.';
     $('gPunti').textContent = pt > 0 ? `+${pt} punti in arrivo · saldo ${saldo}` : `Saldo ${saldo} punti`;
     $('gPunti').style.display = 'inline-flex';
     $('gQrLbl').textContent = 'La tua card';
   } else {
     $('gSotto').textContent = pt > 0
-      ? `I ${pt} punti di oggi sono già tuoi: inquadra il QR e attiva la card fedeltà in 30 secondi.`
-      : 'Inquadra il QR e attiva la tua card fedeltà: accumuli punti a ogni lavaggio.';
-    $('gQrLbl').textContent = 'Attiva la card · 30 secondi';
+      ? `I ${pt} punti di oggi sono già tuoi. Inquadra il QR e attiva la card in 30 secondi.`
+      : 'Inquadra il QR e attiva la tua card: punti a ogni lavaggio.';
+    $('gQrLbl').textContent = 'Attiva la tua card';
   }
   const qr = qrcode(0, 'M'); qr.addData(link); qr.make();
-  $('qr').innerHTML = qr.createImgTag(10, 8);
+  $('qr').innerHTML = qr.createImgTag(10, 0);
   $('riposo').style.display = 'none';
   $('grazie').classList.add('on');
   const b = $('barra'); b.style.transition = 'none'; b.style.transform = 'scaleX(1)';
@@ -147,7 +196,7 @@ async function mostra(p) {
 
 function ascolta() {
   onSnapshot(doc(db, 'cassaDisplay', SEDE), snap => {
-    $('stato').style.background = '#3ddc84';
+    $('stato').style.background = '#1faa59';
     const p = snap.data(); if (!p) return;
     const ts = Number(p.ts) || 0;
     if (ts <= ultimoTs) return;
