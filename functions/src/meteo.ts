@@ -146,7 +146,13 @@ async function fontiOpenMeteo(sede: SedeCfg, cfg: Cfg, data: string, reale = fal
     hourly: 'precipitation,precipitation_probability,cloud_cover,weather_code,temperature_2m,wind_speed_10m',
     ...(reale ? { past_days: '2', forecast_days: '1' } : { forecast_days: '4' }),
   })
-  const r = await fetch(`https://api.open-meteo.com/v1/forecast?${p}`)
+  // Open-Meteo ogni tanto risponde 429 (troppe richieste) o 5xx: si riprova due volte prima di arrendersi
+  let r = await fetch(`https://api.open-meteo.com/v1/forecast?${p}`)
+  for (const attesa of [3000, 10000]) {
+    if (r.ok || (r.status !== 429 && r.status < 500)) break
+    await new Promise(res => setTimeout(res, attesa))
+    r = await fetch(`https://api.open-meteo.com/v1/forecast?${p}`)
+  }
   if (!r.ok) throw new Error(`Open-Meteo HTTP ${r.status}`)
   const H: any = ((await r.json()) as any).hourly
   const out: Partial<Record<FonteId, Sintesi>> = {}
@@ -475,10 +481,14 @@ export async function riallineaPresenze(sedeId: string, cfg: Cfg, giorni: number
 export const meteoVerifica = onSchedule({ schedule: '5 21 * * *', timeZone: TZ, region: REGION }, async () => {
   const db = getFirestore()
   const cfg = await getCfg()
-  const data = giornoRome(0)
   for (const [sedeId, sede] of Object.entries(cfg.sedi)) {
     if (!sede.attivo) continue
-    try {
+    // Oggi, più ieri e l'altro ieri se la loro verifica era saltata (Open-Meteo dà il reale fino a 2 giorni indietro)
+    const giorni = [giornoRome(0)]
+    for (const g of [giornoRome(-1), giornoRome(-2)]) {
+      if (!(await db.doc(`meteoGiornata/${sedeId}_${g}`).get()).data()?.verificaTs) giorni.push(g)
+    }
+    for (const data of giorni) try {
       const reale = await realeOpenMeteo(sede, cfg, data)
       const lvReale = livello(reale, cfg)
       const [pn, pres, prenSnap] = await Promise.all([
@@ -517,7 +527,7 @@ export const meteoVerifica = onSchedule({ schedule: '5 21 * * *', timeZone: TZ, 
         fontiEsito: Object.fromEntries(Object.entries((prev?.fontiSera || {}) as Record<string, any>).map(([k, f]) => [k, { erroreMm: r1(Math.abs(Number(f.mm) - reale.mm)), erroreOre: Math.abs(Number(f.ore) - reale.ore), livelloOk: f.livello === lvReale.livello }])),
       }, { merge: true })
       console.log(`verifica ${sedeId} ${data}: previsto ${prev?.livelloSera || '-'} reale ${lvReale.livello} auto ${auto} incasso €${inc.totale} dipendenti ${presenze.dipendenti} (costo €${presenze.costo})${prev?.consiglio ? ` consigliati ${prev.consiglio.personale}` : ''}`)
-    } catch (e: any) { console.error(`meteo verifica ${sedeId}:`, e.message) }
+    } catch (e: any) { console.error(`meteo verifica ${sedeId} ${data}:`, e.message) }
     try {
       const cambiati = await riallineaPresenze(sedeId, cfg, cfg.personale.giorniOrganico)
       if (cambiati.length) console.log(`presenze riallineate ${sedeId}: ${cambiati.map(c => `${c.data} ${c.prima}→${c.dopo}`).join(', ')}`)
