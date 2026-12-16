@@ -9,8 +9,8 @@
 //       node scripts/controllo-cassa.mjs 2026-12-01 2026-12-15 → un intervallo
 // Salva ~/Archivio-WashHub/controllo-cassa/AAAA-MM-GG.json (un file per giorno controllato) e aperte.json (le
 // differenze aperte: si chiudono solo quando i due numeri tornano uguali). Richiede GOOGLE_APPLICATION_CREDENTIALS.
-// Oggi è una giornata ancora in corso: se non torna si scrive «non verificato», non differenza; la differenza si apre
-// dal giorno dopo, quando viene ricontrollata come ieri.
+// Oggi (`inCorso`) vale come gli altri giorni: se la cassa ha risposto e i numeri non tornano la differenza si apre la
+// sera stessa, come il POS. «Non verificato» resta solo quando la cassa non risponde: lì niente numeri.
 // Lanciato ogni sera alle 18:15 da launchd (~/Library/LaunchAgents/it.washhub.controllo-cassa.plist).
 // Il bridge risponde solo in LAN: dal Mac Mini si passa da Tailscale (BRIDGE_BASE); certificato del bridge fissato.
 import admin from 'firebase-admin'
@@ -94,7 +94,6 @@ async function controllaGiorno(g, giaInSospesi, token, inCorso = false) {
   const aMano = righe.filter(r => !r.idVNE && r.cent)
   for (const r of aMano) indiziate.push(`contanti senza pagamento in cassa (${r.via || 'segnato a mano'}): ${desc([r])}`)
   const dashboard = righe.reduce((t, r) => t + r.cent, 0)
-  if (inCorso && (dashboard !== vne || indiziate.length)) nonVerificato.push(`giornata ancora aperta alle ${oraRoma(Date.now())}: per ora dashboard ${eur(dashboard)}, cassa ${eur(vne)}; si ricontrolla domani`)
   return { giorno: g, sede: 'Lungomare', vne: vne / 100, dashboard: dashboard / 100, contantiAMano: aMano.reduce((t, r) => t + r.cent, 0) / 100, differenza: (dashboard - vne) / 100, inCorso, combacia: dashboard === vne && !nonVerificato.length, verificato: !nonVerificato.length, indiziate, nonVerificato, righe: righe.length, controllatoIl: new Date().toISOString() }
 }
 
@@ -116,11 +115,12 @@ const esiti = []
 for (const g of giorni) {
   const r = await controllaGiorno(g, giaInSospesi, cfg.bridgeToken, g === giornoRoma(new Date()))
   writeFileSync(join(DIR, `${g}.json`), JSON.stringify(r, null, 1))
-  // Si chiude solo se i numeri tornano e la cassa ha risposto su tutto; se la cassa non risponde lo stato resta com'era
+  // Si chiude solo se i numeri tornano e la cassa ha risposto su tutto. Si apre (anche per oggi) se la cassa ha risposto
+  // e non tornano. Se la cassa non risponde lo stato resta com'era, coi numeri dell'ultimo controllo riuscito.
   if (r.combacia) { if (aperte[g]) r.risolta = true; delete aperte[g] }
-  else if (r.verificato || aperte[g]) aperte[g] = { dal: aperte[g]?.dal || r.controllatoIl, vne: r.vne, dashboard: r.dashboard, differenza: r.differenza, indiziate: r.indiziate, nonVerificato: r.nonVerificato }
+  else if (r.verificato) aperte[g] = { dal: aperte[g]?.dal || r.controllatoIl, vne: r.vne, dashboard: r.dashboard, differenza: r.differenza, indiziate: r.indiziate, nonVerificato: r.nonVerificato }
   esiti.push(r)
-  console.log(`${g} | VNE ${r.vne.toFixed(2)} | dashboard ${r.dashboard.toFixed(2)} | differenza ${r.differenza.toFixed(2)}${r.verificato ? '' : r.inCorso ? ' | giornata in corso, non verificato' : ' | CASSA NON RAGGIUNTA, giorno non verificato'}${r.risolta ? ' | RISOLTA' : ''}`)
+  console.log(`${g} | VNE ${r.vne.toFixed(2)} | dashboard ${r.dashboard.toFixed(2)} | differenza ${r.differenza.toFixed(2)}${r.inCorso ? ' | giornata in corso' : ''}${r.verificato ? '' : ' | CASSA NON RAGGIUNTA, giorno non verificato'}${r.risolta ? ' | RISOLTA' : ''}`)
   for (const n of [...r.indiziate, ...r.nonVerificato]) console.log('    ' + n)
 }
 writeFileSync(fileAperte, JSON.stringify(aperte, null, 1))
