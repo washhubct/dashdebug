@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>it.washhub.widget-differenze</string>
+  <key>ProgramArguments</key><array><string>/opt/homebrew/bin/node</string><string>/Users/macia/Progetti/dashdebug/scripts/widget-differenze.mjs</string><string>--scrivi</string></array>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>18</integer><key>Minute</key><integer>40</integer></dict>
+  <key>EnvironmentVariables</key><dict><key>GOOGLE_APPLICATION_CREDENTIALS</key><string>/Users/macia/.config/gcloud-keys/dashboard-washhub-claude-cli.json</string><key>PATH</key><string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string></dict>
+  <key>WorkingDirectory</key><string>/Users/macia/Progetti/dashdebug</string>
+  <key>StandardOutPath</key><string>/Users/macia/Archivio-WashHub/controllo-cassa/widget.log</string>
+  <key>StandardErrorPath</key><string>/Users/macia/Archivio-WashHub/controllo-cassa/widget.log</string>
+</dict></plist>
