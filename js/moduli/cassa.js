@@ -49,12 +49,18 @@ export function renderCassa() {
     // Giorno concluso: i contanti non si mostrano (restano in Prima Nota e nell'archivio serale)
     const passato = giornoPassato(dStr);
     
+    // Sospeso saldato da prenotazione/tappezzeria: l'incasso sta nel record `sospesi` pagato (punto 5, giorno del
+    // pagamento). Il lavoro d'origine, che passa a saldato, non va contato di nuovo (16/12/2026: Billa, Balsamo).
+    const giaInSospesi = new Set();
+    (state.localSosp || []).forEach(s => { if (s._pagato && s.origineSid) giaInSospesi.add(s.origineSid); });
+
     // 1. Prenotazioni (Lavaggi)
     let prenAutoEntries = []; // per render dettaglio entrate cassa auto
     (state.prenDB[dStr] || []).forEach(p => {
         if(p.saldo === 'SOSPESO') {
             sospGiorno += pNum(p.prezzo);
         } else if(p.saldato === 'SI') {
+            if (giaInSospesi.has('PREN-' + p._pid)) return;
             if (passato && p.saldo === 'CONTANTI') return;
             let imp = pNum(p.prezzo);
             if(p.saldo === 'CONTANTI') eC += imp;
@@ -68,6 +74,7 @@ export function renderCassa() {
     // 2. Tappezzeria
     state.tapDB.forEach(t => {
         if(t.status === 'OUT' && t.dataOut === dIta) {
+            if (giaInSospesi.has('TAP-' + t._id)) return;
             let imp = pNum(t.prezzo);
             let mod = (t.pagamento || '').toUpperCase();
             if (passato && mod === 'CONTANTI') return;
