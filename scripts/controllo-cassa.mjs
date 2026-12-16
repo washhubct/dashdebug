@@ -10,7 +10,7 @@
 // Salva ~/Archivio-WashHub/controllo-cassa/AAAA-MM-GG.json (un file per giorno controllato) e aperte.json (le
 // differenze aperte: si chiudono solo quando i due numeri tornano uguali). Richiede GOOGLE_APPLICATION_CREDENTIALS.
 // Lanciato ogni mattina alle 08:10 da launchd (~/Library/LaunchAgents/it.washhub.controllo-cassa.plist).
-// Il bridge risponde solo in LAN: dal Mac Mini si passa da Tailscale (BRIDGE_BASE, certificato self-signed).
+// Il bridge risponde solo in LAN: dal Mac Mini si passa da Tailscale (BRIDGE_BASE); certificato del bridge fissato.
 import admin from 'firebase-admin'
 import https from 'node:https'
 import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -20,6 +20,11 @@ import { join } from 'node:path'
 const SEDE = 'lungomare'
 const DIR = join(homedir(), 'Archivio-WashHub', 'controllo-cassa')
 const BRIDGE_BASE = (process.env.BRIDGE_BASE || 'https://washhub-pi:8765').replace(/\/$/, '')
+// Il bridge ha un certificato self-signed fatto per l'indirizzo LAN: ci si fida solo di QUEL certificato (copia in
+// ~/.config/washhub/bridge-cassa.pem), non di uno qualsiasi. Il nome non si controlla perché qui si passa da Tailscale.
+const BRIDGE_CERT_FILE = process.env.BRIDGE_CERT || join(homedir(), '.config', 'washhub', 'bridge-cassa.pem')
+if (!existsSync(BRIDGE_CERT_FILE)) { console.error(`Manca il certificato del bridge (${BRIDGE_CERT_FILE}): controllo non eseguito`); process.exit(1) }
+const BRIDGE_CERT = readFileSync(BRIDGE_CERT_FILE)
 const JARVIS = process.env.JARVIS_URL || 'http://127.0.0.1:3100/api/cassa/contanti'
 
 admin.initializeApp({ credential: admin.credential.applicationDefault(), projectId: 'dashboard-washhub' })
@@ -56,7 +61,7 @@ async function contantiDashboard(g, giaInSospesi) {
 // Esito di un pagamento chiesto alla cassa (comando VNE tipo 2, sola lettura)
 function vnePagamento(id, token) {
   return new Promise(resolve => {
-    const req = https.request(`${BRIDGE_BASE}/polling/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${token}` }, rejectUnauthorized: false, timeout: 15000 }, res => {
+    const req = https.request(`${BRIDGE_BASE}/polling/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${token}` }, ca: BRIDGE_CERT, checkServerIdentity: () => undefined, timeout: 15000 }, res => {
       let b = ''; res.on('data', c => { b += c }); res.on('end', () => {
         try { const j = JSON.parse(b); const d = j.payment_details || j; resolve(res.statusCode === 200 && d.status ? d : { errore: `HTTP ${res.statusCode}${j.error ? ' ' + j.error : ''}` }) }
         catch { resolve({ errore: `HTTP ${res.statusCode}` }) }
